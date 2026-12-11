@@ -2,7 +2,22 @@ import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
   {
-    ignores: ['out/**', 'release/**', 'node_modules/**', 'backend/**', 'resources/**', '**/.pytest_cache/**', '**/.test_tmp/**']
+    ignores: [
+      'out/**',
+      'release/**',
+      'node_modules/**',
+      'backend/**',
+      'resources/**',
+      '.venv/**',
+      '**/.venv/**',
+      '.uv-cache/**',
+      '**/.uv-cache/**',
+      '**/.pytest_cache/**',
+      '.pytest-tmp*/**',
+      '.pytest-cache*/**',
+      '.tmp_pytest/**',
+      '**/.test_tmp/**'
+    ]
   },
   ...tseslint.configs.recommended,
   {
