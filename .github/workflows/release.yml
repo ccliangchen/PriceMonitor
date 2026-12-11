@@ -15,14 +15,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configure update manifest
-        if: vars.UPDATE_MANIFEST_URL != ''
-        shell: pwsh
-        run: |
-          @{ manifest_url = "${{ vars.UPDATE_MANIFEST_URL }}" } |
-            ConvertTo-Json |
-            Set-Content resources/update.json -Encoding utf8
-
       - name: Verify tag matches package version
         shell: pwsh
         run: |

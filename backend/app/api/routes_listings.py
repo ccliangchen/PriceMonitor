@@ -97,3 +97,13 @@ def update_listing(
         db.commit()
 
     return {"id": listing.id, "status": listing.status}
+
+
+@router.delete("/listings/{listing_id}", status_code=204)
+def delete_listing(listing_id: int, db: DbSession) -> None:
+    listing = db.get(Listing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="商品链接不存在")
+
+    db.delete(listing)
+    db.commit()

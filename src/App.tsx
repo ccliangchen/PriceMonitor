@@ -52,7 +52,7 @@ function HealthPill(): JSX.Element {
     return (
       <span className="flex items-center gap-2 text-xs text-rose-600">
         <StatusDot tone="error" />
-        后端未连接
+        服务暂不可用
       </span>
     )
   }
@@ -146,9 +146,6 @@ export default function App(): JSX.Element {
 
         <div className="border-t border-slate-100 px-5 py-4 text-[11px] text-slate-400">
           <div>v{appInfo.data?.version ?? '0.1.0'} · 本地版</div>
-          <div className="mt-1 truncate" title={appInfo.data?.dataDir}>
-            {appInfo.data?.dataDir ?? '本地数据目录'}
-          </div>
         </div>
       </aside>
 

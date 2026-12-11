@@ -29,8 +29,8 @@ const STEPS = ['欢迎与免责声明', '配置推送', '开始使用'] as const
 const inputClass =
   'mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none transition focus:border-slate-400 focus:ring-2 focus:ring-slate-200'
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : '操作失败，请稍后重试'
+function errorMessage(_error: unknown): string {
+  return '操作失败，请稍后重试'
 }
 
 export function Onboarding({ onFinished }: { onFinished: () => void }): JSX.Element {
@@ -131,7 +131,7 @@ export function Onboarding({ onFinished }: { onFinished: () => void }): JSX.Elem
                   <ul className="mt-2 space-y-1.5 text-slate-600">
                     <li>· 每 30 分钟抓取已添加链接的页面价格</li>
                     <li>· 同一商品跨店铺、跨平台比价，只推送所有链接中的新低</li>
-                    <li>· 史低、价格曲线、任务日志全部保存在本机</li>
+                    <li>· 史低、价格曲线和活动记录全部保存在本机</li>
                   </ul>
                 </div>
               </div>
@@ -179,8 +179,7 @@ export function Onboarding({ onFinished }: { onFinished: () => void }): JSX.Elem
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900">配置微信推送（可选）</h2>
                   <p className="mt-1 text-xs leading-5 text-slate-500">
-                    推荐使用 ServerChan：在 ServerChan 官网获取 SendKey，填到下面即可。密钥保存在 Windows
-                    凭据管理器，不会写入数据库。
+                    推荐使用 ServerChan：在 ServerChan 官网获取 SendKey，填到下面即可。SendKey 仅保存在本机。
                   </p>
                 </div>
               </div>

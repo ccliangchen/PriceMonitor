@@ -1,10 +1,10 @@
 import type { JSX } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, Info, Loader2, LogIn, RefreshCw, ShieldCheck } from 'lucide-react'
+import { CheckCircle2, Loader2, LogIn, RefreshCw } from 'lucide-react'
 
 import { PageHeader } from '@/components/PageHeader'
 import { checkAccount, fetchAccounts, fetchEdgeStatus, fetchSettings, startLogin, updateSettings } from '@/lib/api'
-import { formatDateTime, statusLabel } from '@/lib/format'
+import { statusLabel } from '@/lib/format'
 import type { Account, CaptureBrowser } from '@/lib/types'
 
 const BROWSERS: Array<{ key: CaptureBrowser; label: string }> = [
@@ -52,7 +52,6 @@ function PlatformCard({ platform, account }: {
           </div>
           <p className="mt-1 text-sm text-slate-500">{platform.note}</p>
           <p className="mt-2 text-xs text-slate-500">浏览器账号：{account?.display_name ?? '—'}</p>
-          <p className="mt-1 text-xs text-slate-400">扩展检测时间：{formatDateTime(account?.checked_at)}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => check.mutate()} disabled={check.isPending}
@@ -69,7 +68,7 @@ function PlatformCard({ platform, account }: {
       </div>
       {account?.status === 'unknown' ? (
         <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          尚未收到所选浏览器扩展的账号状态。请启动该浏览器并确认 PriceMonitor 扩展已启用。
+          暂未检测到登录状态。
         </div>
       ) : null}
       {account?.status === 'needs_login' ? (
@@ -78,7 +77,7 @@ function PlatformCard({ platform, account }: {
         </div>
       ) : null}
       {login.isSuccess ? <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">{login.data.message}</div> : null}
-      {login.isError ? <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{login.error instanceof Error ? login.error.message : '打开登录页失败'}</div> : null}
+      {login.isError ? <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">操作失败，请重试。</div> : null}
     </section>
   )
 }
@@ -97,11 +96,9 @@ export default function Accounts(): JSX.Element {
     }
   })
   const selectedBrowser = settings.data?.capture_browser ?? edge.data?.selected_browser ?? 'edge'
-  const browserLabel = BROWSERS.find((item) => item.key === selectedBrowser)?.label ?? selectedBrowser
-
   return (
     <div>
-      <PageHeader title="账号管理" description="账号登录与采价统一使用所选 Edge 或 Google Chrome；应用不再维护独立登录态。">
+      <PageHeader title="账号管理" description="管理京东、淘宝和天猫的登录状态。">
         <button type="button" onClick={() => void accounts.refetch()} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
           <RefreshCw className="h-4 w-4" />刷新状态
         </button>
@@ -115,7 +112,7 @@ export default function Accounts(): JSX.Element {
               {edge.data?.connected ? '扩展在线' : '等待浏览器启动'}
             </span>
           </div>
-          <p className="mt-2 text-sm text-slate-600">只能选择一个浏览器。京东、淘宝和天猫的登录检测、链接读取与定时采价都由该浏览器中的扩展完成。</p>
+          <p className="mt-2 text-sm text-slate-600">选择一个用于登录和价格监测的浏览器。</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {BROWSERS.map((browser) => (
               <button key={browser.key} type="button" aria-pressed={selectedBrowser === browser.key}
@@ -125,20 +122,11 @@ export default function Accounts(): JSX.Element {
               </button>
             ))}
           </div>
-          <p className="mt-3 text-xs text-slate-500">当前选择：{browserLabel}。扩展目录：PriceMonitor 安装目录 / resources / edge-extension。</p>
         </section>
 
         {PLATFORMS.map((platform) => <PlatformCard key={platform.key} platform={platform} account={accounts.data?.find((item) => item.platform === platform.key)} />)}
       </div>
 
-      <div className="mt-6 flex items-start gap-3 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm leading-6 text-sky-800">
-        <Info className="mt-0.5 h-4 w-4 shrink-0" />
-        <p>登录按钮只负责在所选浏览器打开平台登录页。登录、退出和切换账号都发生在浏览器中；扩展每 5 秒检测一次状态。</p>
-      </div>
-      <div className="mt-4 flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-800">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-        <p>应用不保存账号密码或登录 Cookie。扩展只向本机应用报告“是否登录”和脱敏后的账号标识，采价仍只读取页面当前展示的信息。</p>
-      </div>
     </div>
   )
 }

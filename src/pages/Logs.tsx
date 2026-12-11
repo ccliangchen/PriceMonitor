@@ -154,6 +154,7 @@ export default function Logs(): JSX.Element {
           </span>
         </div>
       </section>
+
     </div>
   )
 }

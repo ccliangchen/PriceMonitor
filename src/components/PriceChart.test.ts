@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildChartRows } from './PriceChart'
+import { buildChartRows, colorForSeries } from './PriceChart'
 import type { ListingPriceSeries } from '../lib/types'
 
 describe('combined product price curve', () => {
@@ -23,5 +23,10 @@ describe('combined product price curve', () => {
     expect(rows.map((row) => row.global)).toEqual([100, 80, 70])
     expect(rows.map((row) => row.shop_0)).toEqual([100, 100, 70])
     expect(rows.map((row) => row.shop_1)).toEqual([undefined, 80, 80])
+  })
+
+  it('assigns every visible listing a distinct color', () => {
+    const colors = Array.from({ length: 12 }, (_, index) => colorForSeries(index, 12))
+    expect(new Set(colors).size).toBe(colors.length)
   })
 })

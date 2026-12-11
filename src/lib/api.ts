@@ -137,6 +137,10 @@ export function updateListing(
   return apiRequest('PATCH', `/api/v1/listings/${listingId}`, { status })
 }
 
+export async function deleteListing(listingId: number): Promise<void> {
+  await apiRequest('DELETE', `/api/v1/listings/${listingId}`)
+}
+
 export async function deleteProduct(productId: number): Promise<void> {
   await apiRequest('DELETE', `/api/v1/products/${productId}`)
 }

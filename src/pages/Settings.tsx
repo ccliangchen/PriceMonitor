@@ -131,14 +131,13 @@ export default function SettingsPage(): JSX.Element {
     <div>
       <PageHeader
         title="设置"
-        description="设置保存在本地 SQLite；通知密钥保存在 Windows Credential Manager。"
+        description="管理监测、浏览器和通知设置。"
       />
 
       {settings.isError ? (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
           <span>
-            读取设置失败：
-            {settings.error instanceof Error ? settings.error.message : '未知错误'}
+            设置加载失败，请重试。
           </span>
           <button
             type="button"
@@ -156,9 +155,6 @@ export default function SettingsPage(): JSX.Element {
           className="rounded-2xl border border-slate-200 bg-white p-5"
         >
           <h2 className="text-sm font-semibold text-slate-900">监测</h2>
-          <p className="mt-1 text-xs leading-5 text-slate-500">
-            轮询间隔默认 30 分钟，修改后保存即重新排程。京东、淘宝和天猫统一通过所选浏览器扩展采价。
-          </p>
 
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
             <label className={labelClass}>
@@ -171,7 +167,6 @@ export default function SettingsPage(): JSX.Element {
                 onChange={(event) => setPollInterval(Number(event.target.value))}
                 className={inputClass}
               />
-              <span className="mt-1 block text-xs font-normal text-slate-400">10–180</span>
             </label>
 
           </div>
@@ -186,9 +181,6 @@ export default function SettingsPage(): JSX.Element {
               <option value="edge">Microsoft Edge</option>
               <option value="chrome">Google Chrome</option>
             </select>
-            <span className="mt-1 block text-xs font-normal text-slate-500">
-              Edge 和 Google Chrome 只能选择其一；保存后立即切换。也可在“账号管理”随时切换。
-            </span>
           </label>
 
           <label className={`${labelClass} mt-5 block`}>
@@ -212,9 +204,6 @@ export default function SettingsPage(): JSX.Element {
                 className="h-4 w-4 rounded border-slate-300"
               />
               关闭窗口时最小化到托盘
-              <span className="text-xs font-normal text-slate-400">
-                （取消后关闭窗口会直接退出应用）
-              </span>
             </label>
             <label className="flex items-center gap-2 text-sm text-slate-700">
               <input
@@ -224,11 +213,6 @@ export default function SettingsPage(): JSX.Element {
                 className="h-4 w-4 rounded border-slate-300"
               />
               开机自启
-              <span className="text-xs font-normal text-slate-400">
-                {appInfo.data?.preferences.autoStartSupported
-                  ? '（以 --hidden 启动，直接留在托盘）'
-                  : '（开发模式仅保存，安装版生效）'}
-              </span>
             </label>
           </div>
 
@@ -253,9 +237,7 @@ export default function SettingsPage(): JSX.Element {
             ) : null}
             {settingsMutation.isError ? (
               <span className="text-xs text-rose-600">
-                {settingsMutation.error instanceof Error
-                  ? settingsMutation.error.message
-                  : '保存失败'}
+                保存失败，请重试。
               </span>
             ) : null}
           </div>
@@ -319,12 +301,9 @@ export default function SettingsPage(): JSX.Element {
               </div>
             </form>
 
-            {saveKey.isSuccess ? (
-              <p className="mt-3 text-xs text-emerald-600">SendKey 已保存到本机凭据库。</p>
-            ) : null}
             {saveKey.isError ? (
               <p className="mt-3 text-xs text-rose-600">
-                {saveKey.error instanceof Error ? saveKey.error.message : '保存失败'}
+                保存失败，请重试。
               </p>
             ) : null}
             {testPush.isSuccess ? (
@@ -332,13 +311,9 @@ export default function SettingsPage(): JSX.Element {
             ) : null}
             {testPush.isError ? (
               <p className="mt-3 text-xs text-rose-600">
-                {testPush.error instanceof Error ? testPush.error.message : '发送失败'}
+                发送失败，请重试。
               </p>
             ) : null}
-
-            <p className="mt-3 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-500">
-              目前 ServerChan 生效。密钥不会写入 SQLite，也不会显示在界面上。
-            </p>
           </section>
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -367,12 +342,9 @@ export default function SettingsPage(): JSX.Element {
                 打开数据目录
               </button>
               {openDataDir.data?.error ? (
-                <span className="text-xs text-rose-600">{openDataDir.data.error}</span>
+                <span className="text-xs text-rose-600">打开失败，请重试。</span>
               ) : null}
             </div>
-            <p className="mt-3 text-xs leading-5 text-slate-500">
-              SQLite、日志和临时文件都在这个目录；平台登录态保存在所选浏览器中，卸载应用不会修改浏览器账号。
-            </p>
           </section>
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -412,7 +384,7 @@ export default function SettingsPage(): JSX.Element {
                 检查更新
               </button>
             </div>
-            {checkUpdates.data ? (
+            {checkUpdates.data && checkUpdates.data.status !== 'unconfigured' ? (
               <div className="mt-2 text-xs leading-5">
                 {checkUpdates.data.status === 'available' ? (
                   <div className="flex flex-wrap items-center gap-2 text-emerald-700">
@@ -438,21 +410,14 @@ export default function SettingsPage(): JSX.Element {
                     已是最新版本 v{checkUpdates.data.currentVersion}
                   </span>
                 ) : null}
-                {checkUpdates.data.status === 'unconfigured' ? (
-                  <span className="text-slate-400">
-                    当前版本 v{checkUpdates.data.currentVersion} · 尚未配置发布更新源
-                  </span>
-                ) : null}
                 {checkUpdates.data.status === 'error' ? (
-                  <span className="text-rose-600">{checkUpdates.data.message ?? '检查更新失败'}</span>
+                  <span className="text-rose-600">检查更新失败，请重试。</span>
                 ) : null}
               </div>
             ) : null}
             {restartOnboarding.isError ? (
               <p className="mt-2 text-xs text-rose-600">
-                {restartOnboarding.error instanceof Error
-                  ? restartOnboarding.error.message
-                  : '无法打开向导'}
+                打开失败，请重试。
               </p>
             ) : null}
             <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
