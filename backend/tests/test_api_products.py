@@ -221,6 +221,75 @@ def test_delete_product_removes_listings_and_price_history(client):
         assert db.scalars(select(JobRun)).one().listing_id is None
 
 
+def test_delete_listing_keeps_product_and_other_links(client):
+    product_id = client.post("/api/v1/products", json={"name": "客厅灯"}).json()["id"]
+    first = {
+        **product_payload()["listing"],
+        "platform_item_id": "111",
+        "url": "https://item.jd.com/111.html",
+    }
+    second = {
+        **product_payload()["listing"],
+        "platform": "taobao",
+        "platform_item_id": "222",
+        "url": "https://detail.tmall.com/item.htm?id=222",
+    }
+    client.post(f"/api/v1/products/{product_id}/listings", json=first)
+    client.post(f"/api/v1/products/{product_id}/listings", json=second)
+
+    with session_scope() as db:
+        listings = db.scalars(
+            select(Listing).where(Listing.product_id == product_id).order_by(Listing.id)
+        ).all()
+        removed_id, kept_id = listings[0].id, listings[1].id
+        db.add_all([
+            PriceSnapshot(
+                listing_id=removed_id,
+                source="page",
+                status="ok",
+                confidence="high",
+                effective_price_cents=19900,
+            ),
+            PriceSnapshot(
+                listing_id=kept_id,
+                source="page",
+                status="ok",
+                confidence="high",
+                effective_price_cents=25900,
+            ),
+            ProductPriceSnapshot(
+                product_id=product_id,
+                lowest_price_cents=19900,
+                lowest_platform="jd",
+                lowest_listing_id=removed_id,
+            ),
+            JobRun(
+                platform="jd",
+                listing_id=removed_id,
+                job_type="page_price",
+                status="ok",
+            ),
+        ])
+        db.commit()
+
+    response = client.delete(f"/api/v1/listings/{removed_id}")
+    assert response.status_code == 204
+
+    detail = client.get(f"/api/v1/products/{product_id}").json()
+    assert detail["listing_count"] == 1
+    assert detail["listings"][0]["id"] == kept_id
+    assert detail["current_price_cents"] == 25900
+    assert detail["history_low_cents"] == 25900
+
+    with session_scope() as db:
+        assert db.get(Product, product_id) is not None
+        assert db.get(Listing, removed_id) is None
+        assert db.scalars(
+            select(PriceSnapshot).where(PriceSnapshot.listing_id == removed_id)
+        ).all() == []
+        assert db.scalars(select(JobRun)).one().listing_id is None
+
+
 def test_multi_store_price_history_and_global_low_provenance(client):
     product_id = client.post("/api/v1/products", json=product_payload()).json()["id"]
     taobao_listing = {

@@ -20,8 +20,6 @@ interface ChartRow {
   [key: string]: number | undefined
 }
 
-const FALLBACK_COLORS = ['#0ea5e9', '#8b5cf6', '#10b981', '#64748b', '#ec4899']
-
 function formatDay(value: number): string {
   return new Intl.DateTimeFormat('zh-CN', {
     month: '2-digit',
@@ -29,18 +27,23 @@ function formatDay(value: number): string {
   }).format(new Date(value))
 }
 
-function colorFor(platform: string, index: number): string {
-  if (platform === 'jd') {
-    return index % 2 === 0 ? '#e11d48' : '#fb7185'
-  }
-  if (platform === 'taobao') {
-    return index % 2 === 0 ? '#f97316' : '#fb923c'
-  }
-  return FALLBACK_COLORS[index % FALLBACK_COLORS.length]
+export function colorForSeries(index: number, total: number): string {
+  const count = Math.max(total, 1)
+  const hue = (350 + index * (360 / count)) % 360
+  return `hsl(${hue.toFixed(1)} 76% 46%)`
 }
 
 function seriesKey(index: number): string {
   return `shop_${index}`
+}
+
+function chartSeriesOrder(item: { dataKey?: unknown }): number {
+  const dataKey = String(item.dataKey ?? '')
+  if (dataKey === 'global') {
+    return -1
+  }
+  const match = /^shop_(\d+)$/.exec(dataKey)
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER
 }
 
 function lastValue<T>(
@@ -109,14 +112,7 @@ export function PriceChart({
       </div>
     )
   }
-  const colors = new Map<number, string>()
-  const platformCounts: Record<string, number> = {}
-  series.forEach((item, groupIndex) => {
-    const platform = item.platform
-    const index = platformCounts[platform] ?? 0
-    colors.set(groupIndex, colorFor(platform, index))
-    platformCounts[platform] = index + 1
-  })
+  const colors = series.map((_, groupIndex) => colorForSeries(groupIndex, series.length))
 
   return (
     <div className="h-72 w-full">
@@ -148,6 +144,7 @@ export function PriceChart({
             tickFormatter={(value: number) => `¥${Number(value).toLocaleString('zh-CN')}`}
           />
           <Tooltip
+            itemSorter={chartSeriesOrder}
             labelFormatter={(value) => new Date(Number(value)).toLocaleString('zh-CN')}
             formatter={(value, name) => [
               `¥${Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`,
@@ -162,6 +159,7 @@ export function PriceChart({
           <Legend
             verticalAlign="bottom"
             height={28}
+            itemSorter={chartSeriesOrder}
             wrapperStyle={{ fontSize: 11, color: '#64748b' }}
           />
           <Area
@@ -181,7 +179,7 @@ export function PriceChart({
               type="stepAfter"
               dataKey={seriesKey(groupIndex)}
               name={`${platformLabel(item.platform)} · ${item.shop_name} · 链接 #${item.listing_id}`}
-              stroke={colors.get(groupIndex)}
+              stroke={colors[groupIndex]}
               strokeWidth={1.7}
               dot={false}
               activeDot={{ r: 3 }}

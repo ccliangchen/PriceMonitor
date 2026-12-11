@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRight, Plus, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Plus, RefreshCw, Smartphone } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { PageHeader } from '@/components/PageHeader'
@@ -98,8 +98,7 @@ export default function Dashboard(): JSX.Element {
 
       {products.isError ? (
         <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
-          读取商品失败：
-          {products.error instanceof Error ? products.error.message : '未知错误'}
+          商品加载失败，请重试。
         </div>
       ) : null}
 
@@ -132,7 +131,7 @@ export default function Dashboard(): JSX.Element {
             后端状态
           </div>
           <div className="mt-2 text-lg font-semibold text-slate-900">
-            {health.isPending ? '连接中…' : health.isError ? '未连接' : '运行中'}
+            {health.isPending ? '连接中…' : health.isError ? '服务暂不可用' : '运行中'}
           </div>
           <div className="mt-1 break-all text-xs text-slate-500" title={dataDir}>
             {dataDir}
@@ -202,12 +201,6 @@ export default function Dashboard(): JSX.Element {
         </div>
       ) : null}
 
-      <div className="mt-6 flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-800">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-        <p>
-          同一商品可绑定多个京东、淘宝或天猫链接，不限制品类与店铺类型。每条链接分别记录价格，商品史低取所有有效链接中的最低价；价格来自页面展示与可见优惠，实际以下单结算为准。
-        </p>
-      </div>
     </div>
   )
 }

@@ -1,39 +1,25 @@
 import type { FormEvent, JSX } from 'react'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { PageHeader } from '@/components/PageHeader'
 import { PlatformBadge } from '@/components/PlatformBadge'
-import { bindListing, createProduct, fetchEdgeStatus, fetchProducts, refreshProduct, resolveListing } from '@/lib/api'
+import { bindListing, createProduct, fetchProducts, refreshProduct, resolveListing } from '@/lib/api'
 import { shopTypeLabel } from '@/lib/format'
 import type { ListingPayload, ListingResolve } from '@/lib/types'
 
 const inputClass = 'mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-200'
-
-function platformForUrl(url: string): 'jd' | 'taobao' | null {
-  try {
-    const host = new URL(url.trim()).hostname.toLowerCase()
-    if (host === 'jd.com' || host.endsWith('.jd.com') || host === '3.cn' || host.endsWith('.3.cn')) return 'jd'
-    if (['taobao.com', 'tmall.com', 'tb.cn'].some((domain) => host === domain || host.endsWith(`.${domain}`))) return 'taobao'
-  } catch {
-    return null
-  }
-  return null
-}
 
 export default function AddProduct(): JSX.Element {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const products = useQuery({ queryKey: ['products'], queryFn: fetchProducts })
-  const edge = useQuery({ queryKey: ['edge-status'], queryFn: fetchEdgeStatus, refetchInterval: 5000 })
   const [name, setName] = useState('')
   const [notes, setNotes] = useState('')
   const [url, setUrl] = useState('')
   const [targetProductId, setTargetProductId] = useState(searchParams.get('productId') ?? '')
   const [resolved, setResolved] = useState<ListingResolve | null>(null)
-  const platform = platformForUrl(url)
-  const extensionReady = platform != null && edge.data?.platforms.includes(platform)
 
   const create = useMutation({
     mutationFn: createProduct,
@@ -93,7 +79,7 @@ export default function AddProduct(): JSX.Element {
           <button type="submit" disabled={!name.trim() || create.isPending} className="mt-5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40">
             {create.isPending ? '建立中…' : '建立商品'}
           </button>
-          {create.isError ? <p className="mt-3 text-sm text-rose-600">{create.error instanceof Error ? create.error.message : '建立失败'}</p> : null}
+          {create.isError ? <p className="mt-3 text-sm text-rose-600">建立失败，请重试。</p> : null}
         </form>
         <section className="rounded-2xl border border-slate-200 bg-white p-5">
           <h2 className="text-sm font-semibold text-slate-900">添加商品链接</h2>
@@ -111,20 +97,17 @@ export default function AddProduct(): JSX.Element {
               {resolve.isPending ? '读取中…' : '读取链接信息'}
             </button>
           </form>
-          {resolve.isPending ? <p className="mt-3 text-xs text-slate-500">正在通过所选浏览器扩展读取页面；完成后采价标签会自动关闭。</p> : null}
-          {platform && !extensionReady ? <p className="mt-3 text-xs text-slate-500">读取链接时会自动启动所选浏览器；请确认扩展已安装并保持对应平台账号登录。<Link to="/accounts" className="underline">查看账号与扩展状态</Link></p> : null}
-          {resolve.isError ? <p className="mt-3 text-sm text-rose-600">{resolve.error instanceof Error ? resolve.error.message : '链接读取失败'}</p> : null}
+          {resolve.isError ? <p className="mt-3 text-sm text-rose-600">链接读取失败，请检查后重试。</p> : null}
           {resolved ? (
             <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
               <div className="text-sm font-medium text-slate-900">{resolved.title}</div>
               <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
                 <PlatformBadge platform={resolved.platform} /><span>{resolved.shop_name || '店铺待读取'}</span><span>{shopTypeLabel(resolved.shop_type)}</span>
               </div>
-              <p className="mt-2 text-xs text-slate-500">绑定后自动读取价格；店铺是否官方不影响监测。</p>
               <button type="button" onClick={handleBind} disabled={!targetProductId || bind.isPending} className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40">
                 {bind.isPending ? '绑定中…' : '添加到所选商品'}
               </button>
-              {bind.isError ? <p className="mt-3 text-sm text-rose-600">{bind.error instanceof Error ? bind.error.message : '绑定失败'}</p> : null}
+              {bind.isError ? <p className="mt-3 text-sm text-rose-600">添加失败，请重试。</p> : null}
             </div>
           ) : null}
         </section>

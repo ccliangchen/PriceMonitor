@@ -17,6 +17,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { PlatformBadge } from '@/components/PlatformBadge'
 import { PriceChart } from '@/components/PriceChart'
 import {
+  deleteListing,
   deleteProduct,
   fetchListingPrices,
   fetchPrices,
@@ -91,6 +92,16 @@ export default function ProductDetail(): JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
     }
   })
+  const removeListing = useMutation({
+    mutationFn: (listingId: number) => deleteListing(listingId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['product', productId] })
+      void queryClient.invalidateQueries({ queryKey: ['products'] })
+      void queryClient.invalidateQueries({ queryKey: ['prices', productId] })
+      void queryClient.invalidateQueries({ queryKey: ['listing-prices', productId] })
+      void queryClient.invalidateQueries({ queryKey: ['jobs'] })
+    }
+  })
   const monitoring = useMutation({
     mutationFn: (enabled: boolean) => updateProductMonitoring(productId, enabled),
     onSuccess: () => {
@@ -132,7 +143,7 @@ export default function ProductDetail(): JSX.Element {
       <div>
         <PageHeader title="商品详情" />
         <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
-          {product.error instanceof Error ? product.error.message : '商品不存在'}
+          商品加载失败，请重试。
           <Link to="/" className="ml-2 underline">返回仪表盘</Link>
         </div>
       </div>
@@ -211,34 +222,39 @@ export default function ProductDetail(): JSX.Element {
         </button>
       </PageHeader>
 
-      {refresh.isSuccess ? (
-        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
-          已排入抓取队列，价格更新需要几秒。
-        </div>
-      ) : null}
       {!data.monitoring_enabled ? (
         <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          此商品已暂停监测，自动轮询和立即刷新均已停止；开启后会在原轮询间隔内继续。单独暂停的链接仍需在下方恢复。
+          商品监测已暂停。
         </div>
       ) : null}
       {data.monitoring_enabled && data.status !== 'active' ? (
         <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          商品监测已开启，但当前没有可轮询的链接。请在下方恢复需要监测的京东或淘宝链接。
+          请先恢复或添加监测链接。
         </div>
       ) : null}
       {monitoring.isError ? (
         <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
-          {monitoring.error instanceof Error ? monitoring.error.message : '切换监测状态失败'}
+          操作失败，请重试。
+        </div>
+      ) : null}
+      {refresh.isSuccess ? (
+        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
+          已排入抓取队列。
         </div>
       ) : null}
       {refresh.isError ? (
         <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
-          {refresh.error instanceof Error ? refresh.error.message : '刷新失败'}
+          刷新失败，请重试。
         </div>
       ) : null}
       {remove.isError ? (
         <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
-          {remove.error instanceof Error ? remove.error.message : '删除失败'}
+          删除失败，请重试。
+        </div>
+      ) : null}
+      {removeListing.isError ? (
+        <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+          链接删除失败，请重试。
         </div>
       ) : null}
 
@@ -352,6 +368,7 @@ export default function ProductDetail(): JSX.Element {
         <div className="mt-4 space-y-4">
           {data.listings.map((item) => {
             const itemCoupons = (item.coupon_breakdown ?? []) as CouponItem[]
+            const appliedCoupons = itemCoupons.filter((coupon) => coupon.applied)
             const captchaPaused = item.platform !== 'taobao' && item.last_attempt_status === 'captcha'
             return (
               <div
@@ -370,7 +387,7 @@ export default function ProductDetail(): JSX.Element {
                       </span>
                     </div>
                     <div className="mt-1 text-xs text-slate-500">
-                      状态：{statusLabel(item.status)} · 采价：浏览器扩展 · 上次抓取：{formatDateTime(item.last_checked_at)}
+                      状态：{statusLabel(item.status)} · 上次更新：{formatDateTime(item.last_checked_at)}
                     </div>
                     <div className="mt-1 text-xs text-slate-500">{item.title}</div>
                   </div>
@@ -400,6 +417,27 @@ export default function ProductDetail(): JSX.Element {
                         : captchaPaused
                           ? '需先验证'
                           : '恢复监控'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `确定删除“${item.shop_name}”的这条链接？该链接的价格历史也会删除，无法撤销。`
+                          )
+                        ) {
+                          removeListing.mutate(item.id)
+                        }
+                      }}
+                      disabled={removeListing.isPending}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                    >
+                      {removeListing.isPending && removeListing.variables === item.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" />
+                      )}
+                      删除链接
                     </button>
                     <a
                       href={item.url}
@@ -432,9 +470,9 @@ export default function ProductDetail(): JSX.Element {
 
                 {item.last_attempt_status && item.last_attempt_status !== 'ok' ? (
                   <div className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${item.last_attempt_status === 'low_confidence' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
-                    {item.last_attempt_status === 'low_confidence' ? '最近一次价格未采纳：' : '最近一次抓取失败：'}
-                    {item.last_attempt_error ?? statusLabel(item.last_attempt_status)}
-                    （{formatDateTime(item.last_attempt_at)}）。上方显示的是上一次成功抓取的价格。
+                    {item.last_attempt_status === 'low_confidence'
+                      ? '本次价格未更新，已保留上次结果。'
+                      : '本次更新失败，稍后将重试。'}
                   </div>
                 ) : null}
 
@@ -447,36 +485,22 @@ export default function ProductDetail(): JSX.Element {
                   </div>
                 ) : null}
 
-                {itemCoupons.length > 0 ? (
+                {appliedCoupons.length > 0 ? (
                   <div className="mt-3 flex flex-wrap gap-2">
-                    {itemCoupons.map((coupon, index) => (
+                    {appliedCoupons.map((coupon, index) => (
                       <span
                         key={`${coupon.raw ?? 'coupon'}-${index}`}
-                        className={`rounded-full px-2.5 py-1 text-[11px] ${
-                          coupon.applied
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-slate-100 text-slate-400 line-through'
-                        }`}
+                        className="rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] text-emerald-700"
                       >
                         {coupon.raw ?? '优惠券'}
                       </span>
                     ))}
                   </div>
-                ) : (
-                  <div className="mt-3 text-xs text-slate-400">未识别到可见优惠券</div>
-                )}
-                <div className="mt-2 text-[10px] text-slate-400">
-                  券明细仅供参考，最终以页面预估价为准。
-                </div>
+                ) : null}
               </div>
             )
           })}
         </div>
-        {data.recent_prices.length === 0 ? (
-          <p className="mt-4 text-xs text-slate-400">
-            第一次抓取只建立史低基线，之后每 30 分钟记录一次。
-          </p>
-        ) : null}
       </section>
     </div>
   )

@@ -101,11 +101,11 @@ export function ProductCard({ product }: { product: ProductSummary }): JSX.Eleme
         </button>
         {monitoring.isError ? (
           <p className="mt-2 text-xs text-rose-600">
-            {monitoring.error instanceof Error ? monitoring.error.message : '操作失败'}
+            操作失败，请重试。
           </p>
         ) : null}
         {product.monitoring_enabled && product.listing_count > 0 && product.status !== 'active' ? (
-          <p className="mt-2 text-xs text-amber-700">商品开关已开启；请在详情页恢复单独暂停的链接。</p>
+          <p className="mt-2 text-xs text-amber-700">请先恢复监测链接。</p>
         ) : null}
       </div>
     </div>
