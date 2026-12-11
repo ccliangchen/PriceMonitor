@@ -1,12 +1,29 @@
 import asyncio
 import time
+from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
 from app.adapters.base import PriceQuote
 from app.core.exceptions import ParseError, RateLimited
 from app.core.models import Listing
-from app.services.edge_bridge import EdgeBridge
+from app.services.edge_bridge import BrowserLoginState, EdgeBridge
+
+
+def test_confirmed_logout_remains_visible_when_browser_disconnects():
+    bridge = EdgeBridge()
+    state = BrowserLoginState(False, None, datetime.now(UTC))
+    bridge.login_states[("edge", "jd")] = state
+    assert bridge.login_status("jd") == state
+
+
+def test_logged_in_state_becomes_unknown_when_browser_disconnects():
+    bridge = EdgeBridge()
+    bridge.login_states[("edge", "jd")] = BrowserLoginState(
+        True, "jd-user", datetime.now(UTC)
+    )
+    assert bridge.login_status("jd") is None
 
 
 async def test_edge_bridge_claims_one_scheduled_job_and_returns_failure():
@@ -57,6 +74,7 @@ async def test_offline_extension_starts_selected_browser_and_uses_bootstrap_wind
         async def launch(self, browser, bootstrap_token):
             launches.append((browser, bootstrap_token))
             bridge.claim({"jd", "taobao"}, browser, 2)
+            return SimpleNamespace(close_window=True)
 
     bridge.browser_launcher = ConnectingBrowser()
     listing = Listing(platform="jd", platform_item_id="123456")
@@ -68,6 +86,7 @@ async def test_offline_extension_starts_selected_browser_and_uses_bootstrap_wind
     assert job is not None
     assert job["isolated_window"] is True
     assert job["bootstrap_token"] == launches[0][1]
+    assert job["bootstrap_close_window"] is True
     assert bridge.submit(job["id"], {"error": "测试完成"})
     with pytest.raises(RateLimited, match="测试完成"):
         await fetch
@@ -86,6 +105,7 @@ async def test_stale_taobao_connection_opens_target_window_when_job_is_not_claim
             assert job is not None
             assert job["bootstrap_token"] == bootstrap_token
             assert bridge.submit(job["id"], {"error": "唤醒成功"}, browser)
+            return SimpleNamespace(close_window=False)
 
     bridge.browser_launcher = WakingBrowser()
     listing = Listing(
@@ -109,6 +129,27 @@ async def test_force_new_tab_is_sent_to_selected_extension():
     job = bridge.claim({"taobao"}, "edge")
     assert job is not None
     assert job["force_new_tab"] is True
+    assert bridge.submit(job["id"], {"url": job["url"]}, "edge")
+    assert (await task)["url"] == job["url"]
+
+
+async def test_manual_observation_bypasses_platform_pacer():
+    bridge = EdgeBridge()
+    bridge.last_seen[("edge", "jd")] = time.monotonic()
+
+    class FailingPacer:
+        async def run(self, _visit):
+            raise AssertionError("manual observation must not use automatic pacing")
+
+    bridge.jd_pacer = FailingPacer()
+    task = asyncio.create_task(bridge.observe(
+        "jd",
+        "https://item.jd.com/123456.html",
+        enforce_interval=False,
+    ))
+    await asyncio.sleep(0)
+    job = bridge.claim({"jd"}, "edge", 2)
+    assert job is not None
     assert bridge.submit(job["id"], {"url": job["url"]}, "edge")
     assert (await task)["url"] == job["url"]
 
@@ -163,15 +204,15 @@ async def test_only_selected_browser_can_claim_and_switch_requeues_active_job():
         await fetch
 
 
-def test_selected_browser_status_ignores_other_browser_heartbeat():
+def test_removed_browser_is_rejected():
     bridge = EdgeBridge()
     bridge.claim({"jd", "taobao"}, "edge")
-    bridge.set_browser("firefox")
-    assert not bridge.connected("jd")
-    assert bridge.connected_browsers() == ["edge"]
-    bridge.claim({"jd"}, "firefox")
+    with pytest.raises(ValueError, match="Unsupported capture browser"):
+        bridge.set_browser("firefox")
+    with pytest.raises(ValueError, match="Unsupported capture browser"):
+        bridge.claim({"jd"}, "firefox")
     assert bridge.connected("jd")
-    assert not bridge.connected("taobao")
+    assert bridge.connected_browsers() == ["edge"]
 
 
 @pytest.mark.parametrize("first_result", ["parse_error", "low", "exception"])

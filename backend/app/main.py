@@ -52,6 +52,9 @@ def create_app(settings: Settings) -> FastAPI:
         edge_bridge.jd_pacer.configure(
             settings.data_dir / "jd-pc-visit.json",
         )
+        edge_bridge.taobao_pacer.configure(
+            settings.data_dir / "taobao-pc-visit.json",
+        )
         with session_scope() as db:
             edge_bridge.set_browser(load_settings(db)["capture_browser"])
             edge_bridge.last_seen.clear()
@@ -112,10 +115,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     effective_argv = argv if argv is not None else sys.argv[1:]
-    if effective_argv and (
-        effective_argv[0].startswith("chrome-extension://")
-        or Path(effective_argv[0]).name == "com.pricemonitor.jd_edge.json"
-    ):
+    if effective_argv and effective_argv[0].startswith("chrome-extension://"):
         from app.native_host import main as native_host_main
 
         return native_host_main(effective_argv)

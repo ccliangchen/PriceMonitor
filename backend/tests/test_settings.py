@@ -1,3 +1,7 @@
+from app.core.db import session_scope
+from app.core.models import Setting
+
+
 def test_settings_defaults(client):
     response = client.get("/api/v1/settings")
 
@@ -40,8 +44,15 @@ def test_settings_rejects_invalid_interval(client):
 
 
 def test_settings_rejects_unknown_browser(client):
-    response = client.patch("/api/v1/settings", json={"capture_browser": "brave"})
-    assert response.status_code == 422
+    for browser in ("firefox", "brave"):
+        response = client.patch("/api/v1/settings", json={"capture_browser": browser})
+        assert response.status_code == 422
+
+
+def test_legacy_firefox_setting_falls_back_to_edge(client):
+    with session_scope() as db:
+        db.add(Setting(key="capture_browser", value="firefox"))
+    assert client.get("/api/v1/settings").json()["capture_browser"] == "edge"
 
 
 def test_onboarding_completion_persists(client):

@@ -7,7 +7,7 @@ export interface Health {
 }
 
 export type NotificationChannel = 'serverchan' | 'pushplus'
-export type CaptureBrowser = 'edge' | 'chrome' | 'firefox'
+export type CaptureBrowser = 'edge' | 'chrome'
 
 export interface AppSettings {
   capture_browser: CaptureBrowser
@@ -23,10 +23,12 @@ export interface AppSettings {
 
 export interface Account {
   id: number
-  platform: string
+  platform: 'jd' | 'taobao'
+  browser: CaptureBrowser
   display_name: string
-  status: string
+  status: 'logged_in' | 'needs_login' | 'unknown'
   last_login_at: string | null
+  checked_at: string | null
 }
 
 export interface ListingResolve {

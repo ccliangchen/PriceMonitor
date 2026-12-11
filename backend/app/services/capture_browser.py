@@ -5,9 +5,16 @@ import os
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from loguru import logger
+
+
+@dataclass(frozen=True)
+class CaptureLaunch:
+    executable: Path
+    close_window: bool
 
 
 class CaptureBrowserLauncher:
@@ -38,14 +45,6 @@ class CaptureBrowserLauncher:
                 program_files_x86 / "Google/Chrome/Application/chrome.exe",
                 local_app_data / "Google/Chrome/Application/chrome.exe",
             ]
-        if browser == "firefox":
-            return [
-                Path(path) for path in filter(None, [shutil.which("firefox.exe"), shutil.which("firefox")])
-            ] + [
-                program_files / "Mozilla Firefox/firefox.exe",
-                program_files_x86 / "Mozilla Firefox/firefox.exe",
-                local_app_data / "Mozilla Firefox/firefox.exe",
-            ]
         raise ValueError("Unsupported capture browser")
 
     def find_executable(self, browser: str) -> Path | None:
@@ -60,23 +59,109 @@ class CaptureBrowserLauncher:
         )
         return marker.resolve().as_uri()
 
-    async def launch(self, browser: str, bootstrap_token: str) -> Path:
-        """Open one uniquely marked window that the extension takes over."""
+    @staticmethod
+    def _is_running(executable: Path) -> bool:
+        """Return whether the selected browser already has a running process."""
+        if os.name != "nt":
+            return False
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class ProcessEntry(ctypes.Structure):
+                _fields_ = [
+                    ("dwSize", wintypes.DWORD),
+                    ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", wintypes.WCHAR * 260),
+                ]
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+            kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+            kernel32.Process32FirstW.argtypes = [
+                wintypes.HANDLE, ctypes.POINTER(ProcessEntry)
+            ]
+            kernel32.Process32FirstW.restype = wintypes.BOOL
+            kernel32.Process32NextW.argtypes = [
+                wintypes.HANDLE, ctypes.POINTER(ProcessEntry)
+            ]
+            kernel32.Process32NextW.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+
+            snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
+            invalid_handle = ctypes.c_void_p(-1).value
+            if snapshot == invalid_handle:
+                return False
+            try:
+                entry = ProcessEntry()
+                entry.dwSize = ctypes.sizeof(ProcessEntry)
+                if not kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+                    return False
+                target = executable.name.casefold()
+                while True:
+                    if entry.szExeFile.casefold() == target:
+                        return True
+                    if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                        return False
+            finally:
+                kernel32.CloseHandle(snapshot)
+        except (AttributeError, OSError, ValueError):
+            logger.warning("Could not inspect running browser processes")
+            return False
+
+    async def launch(self, browser: str, bootstrap_token: str) -> CaptureLaunch:
+        """Open a marked tab, creating a temporary window only when necessary."""
         async with self._launch_lock:
             executable = self.find_executable(browser)
             if executable is None:
                 raise FileNotFoundError(f"未找到所选浏览器：{browser}")
             marker = self._bootstrap_url(bootstrap_token)
-            if browser in {"edge", "chrome"}:
+            already_running = await asyncio.to_thread(self._is_running, executable)
+            if already_running:
+                arguments = [str(executable), "--no-first-run", marker]
+            else:
                 arguments = [
                     str(executable), "--new-window", "--start-minimized",
                     "--no-first-run", marker,
                 ]
-            else:
-                arguments = [str(executable), "-new-window", marker]
             await asyncio.to_thread(self._spawn, arguments)
-            logger.info("Started {} for an isolated price capture window", browser)
-            return executable
+            close_window = not already_running
+            logger.info(
+                "Opened {} price capture {}",
+                browser,
+                "temporary window" if close_window else "tab in existing window",
+            )
+            return CaptureLaunch(executable=executable, close_window=close_window)
+
+    async def open_login_page(self, browser: str, url: str) -> None:
+        """Open a visible login page in the selected everyday browser."""
+        executable = self.find_executable(browser)
+        if executable is None:
+            raise FileNotFoundError(f"未找到所选浏览器：{browser}")
+        await asyncio.to_thread(
+            self._spawn_visible,
+            [str(executable), "--no-first-run", url],
+        )
+
+    @staticmethod
+    def _spawn_visible(arguments: list[str]) -> None:
+        creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        subprocess.Popen(
+            arguments,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            creationflags=creationflags,
+        )
 
     @staticmethod
     def _spawn(arguments: list[str]) -> None:

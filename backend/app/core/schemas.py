@@ -17,7 +17,7 @@ class HealthResponse(BaseModel):
 
 
 class SettingsResponse(BaseModel):
-    capture_browser: Literal["edge", "chrome", "firefox"] = "edge"
+    capture_browser: Literal["edge", "chrome"] = "edge"
     poll_interval_minutes: int = 30
     checkout_interval_hours: int = 6
     close_to_tray: bool = True
@@ -31,7 +31,7 @@ class SettingsResponse(BaseModel):
 class SettingsPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    capture_browser: Literal["edge", "chrome", "firefox"] | None = None
+    capture_browser: Literal["edge", "chrome"] | None = None
     poll_interval_minutes: int | None = Field(default=None, ge=10, le=180)
     checkout_interval_hours: int | None = Field(default=None, ge=4, le=12)
     close_to_tray: bool | None = None
@@ -42,13 +42,13 @@ class SettingsPatch(BaseModel):
 
 
 class AccountResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
     id: int
-    platform: str
+    platform: Platform
+    browser: Literal["edge", "chrome"]
     display_name: str
-    status: str
+    status: Literal["logged_in", "needs_login", "unknown"]
     last_login_at: datetime | None
+    checked_at: datetime | None
 
 
 class LoginStartedResponse(BaseModel):

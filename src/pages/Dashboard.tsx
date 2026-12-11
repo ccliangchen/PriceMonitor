@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, Plus, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Plus, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { PageHeader } from '@/components/PageHeader'
@@ -14,7 +14,6 @@ import {
   fetchSettings,
   getAppInfo
 } from '@/lib/api'
-import { statusLabel } from '@/lib/format'
 
 function StatCard({
   label,
@@ -66,7 +65,7 @@ export default function Dashboard(): JSX.Element {
     retry: false
   })
 
-  const taobao = accounts.data?.find((account) => account.platform === 'taobao')
+  const expiredAccounts = accounts.data?.filter((account) => account.status === 'needs_login') ?? []
   const productCount = products.data?.length ?? 0
   const hasProducts = productCount > 0
   const dataDir = health.data?.data_dir ?? appInfo.data?.dataDir ?? '—'
@@ -104,6 +103,13 @@ export default function Dashboard(): JSX.Element {
         </div>
       ) : null}
 
+      {expiredAccounts.length > 0 ? (
+        <Link to="/accounts" className="mb-4 flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 hover:bg-rose-100">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>所选浏览器中的{expiredAccounts.map((item) => item.platform === 'jd' ? '京东' : '淘宝 / 天猫').join('、')}登录状态已失效，点击前往账号管理重新登录。</span>
+        </Link>
+      ) : null}
+
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="监控商品"
@@ -112,8 +118,8 @@ export default function Dashboard(): JSX.Element {
         />
         <StatCard
           label="采价通道"
-          value="按需启动"
-          hint={`${({ edge: 'Edge', chrome: 'Chrome', firefox: 'Firefox' } as const)[edge.data?.selected_browser ?? 'edge']} 在采价时自动打开独立窗口 · 淘宝：${taobao ? statusLabel(taobao.status) : '加载中'}`}
+          value="浏览器扩展"
+          hint={`${({ edge: 'Edge', chrome: 'Google Chrome' } as const)[edge.data?.selected_browser ?? 'edge']} · 京东与淘宝统一通道`}
         />
         <StatCard
           label="轮询间隔"
@@ -153,8 +159,8 @@ export default function Dashboard(): JSX.Element {
               className="rounded-xl border border-white/10 bg-white/5 p-4 transition hover:bg-white/10"
             >
               <div className="text-xs font-medium text-emerald-300">第一步</div>
-              <div className="mt-1 text-sm font-semibold">登录京东 / 淘宝</div>
-              <div className="mt-1 text-xs text-slate-400">扫码登录，不保存密码</div>
+              <div className="mt-1 text-sm font-semibold">检查浏览器账号</div>
+              <div className="mt-1 text-xs text-slate-400">在所选浏览器登录京东与淘宝</div>
             </Link>
             <Link
               to="/add"

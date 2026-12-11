@@ -293,8 +293,13 @@ class TaobaoAdapter:
             parsed.status = "ok"
             parsed.error = None
         if parsed.confidence == "high" and listing.platform_sku_id and ssr_info is None:
-            # An explicitly selected SKU must match the page's SKU data.
-            parsed.confidence = "low"
+            # Some Tmall AB layouts served to Chrome no longer expose the old
+            # sku2info payload.  Keep the verified unique page price when the
+            # final item URL still identifies the requested SKU exactly.  A
+            # missing or changed skuId remains low confidence.
+            final_sku_id = extract_sku_id(final_url)
+            if final_sku_id != listing.platform_sku_id:
+                parsed.confidence = "low"
         if (
             parsed.status == "parse_error"
             and ssr_price is not None
@@ -305,11 +310,14 @@ class TaobaoAdapter:
             parsed.confidence = "low"
             parsed.status = "ok"
             parsed.error = None
-        elif parsed.status == "ok" and parsed.estimated_price_cents is None:
-            if ssr_price is not None:
-                parsed.estimated_price_cents = ssr_price
-                parsed.page_price_cents = parsed.page_price_cents or ssr_price
-                parsed.confidence = parsed.confidence or "low"
+        elif (
+            parsed.status == "ok"
+            and parsed.estimated_price_cents is None
+            and ssr_price is not None
+        ):
+            parsed.estimated_price_cents = ssr_price
+            parsed.page_price_cents = parsed.page_price_cents or ssr_price
+            parsed.confidence = parsed.confidence or "low"
 
         effective = parsed.estimated_price_cents or parsed.page_price_cents or 0
         status = parsed.status

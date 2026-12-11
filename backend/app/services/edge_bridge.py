@@ -6,6 +6,7 @@ import random
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
@@ -18,13 +19,22 @@ from app.core.models import Listing
 from app.services.capture_browser import capture_browser_launcher
 
 PLATFORMS = frozenset({"jd", "taobao"})
-BROWSERS = frozenset({"edge", "chrome", "firefox"})
-JD_PC_GAP_SECONDS = (30.0, 60.0)
+BROWSERS = frozenset({"edge", "chrome"})
+# Leave a five-second safety margin above the requested two-minute minimum.
+# The upper bound remains random so repeated captures do not form a fixed
+# platform-access pattern.
+PLATFORM_VISIT_GAP_SECONDS = (125.0, 180.0)
+JD_PC_GAP_SECONDS = PLATFORM_VISIT_GAP_SECONDS
 CONNECTED_TTL_SECONDS = 15.0
 
 
 class JdVisitPacer:
-    """Serialize all JD PC pages and retain the randomized gap across restarts."""
+    """Serialize one platform's pages and retain its gap across restarts.
+
+    The historical class name is retained because older tests and integrations
+    import it directly.  Instances are now used independently for JD and
+    Taobao/Tmall.
+    """
 
     def __init__(
         self,
@@ -34,12 +44,14 @@ class JdVisitPacer:
         wall_clock: Callable[[], float] = time.time,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         uniform: Callable[[float, float], float] | None = None,
+        platform_label: str = "platform",
     ) -> None:
         self.gap_seconds = gap_seconds
         self.clock = clock
         self.wall_clock = wall_clock
         self.sleep = sleep
         self.uniform = uniform or random.SystemRandom().uniform
+        self.platform_label = platform_label
         self.lock = asyncio.Lock()
         self.next_allowed = 0.0
         self.frequency_warning = False
@@ -54,7 +66,14 @@ class JdVisitPacer:
             saved = json.loads(state_file.read_text(encoding="utf-8"))
             expiry = saved.get("next_allowed_at")
             if isinstance(expiry, (int, float)):
-                self.next_allowed = self.clock() + max(0.0, expiry - self.wall_clock())
+                remaining = max(0.0, expiry - self.wall_clock())
+                saved_floor = saved.get("gap_floor_seconds")
+                if not isinstance(saved_floor, (int, float)) or saved_floor < self.gap_seconds[0]:
+                    # Old releases persisted a 30–60 second JD deadline.  On
+                    # the first upgraded run, wait a full new minimum rather
+                    # than carrying that unsafe interval forward.
+                    remaining = max(remaining, self.gap_seconds[0])
+                self.next_allowed = self.clock() + remaining
             if isinstance(saved.get("frequency_warning"), bool):
                 self.frequency_warning = saved["frequency_warning"]
                 has_new_warning = True
@@ -75,6 +94,7 @@ class JdVisitPacer:
             temporary.write_text(
                 json.dumps({
                     "next_allowed_at": self.wall_clock() + self.next_allowed - self.clock(),
+                    "gap_floor_seconds": self.gap_seconds[0],
                     "frequency_warning": self.frequency_warning,
                 }),
                 encoding="utf-8",
@@ -87,7 +107,11 @@ class JdVisitPacer:
         async with self.lock:
             delay = max(0.0, self.next_allowed - self.clock())
             if delay:
-                logger.info("Waiting {:.1f}s before next JD PC page", delay)
+                logger.info(
+                    "Waiting {:.1f}s before next {} price page",
+                    delay,
+                    self.platform_label,
+                )
                 await self.sleep(delay)
             try:
                 observation = await visit()
@@ -112,7 +136,15 @@ class PendingPage:
     claimed_event: asyncio.Event
     force_new_tab: bool = False
     bootstrap_token: str | None = None
+    bootstrap_close_window: bool = False
     claimed_browser: str | None = None
+
+
+@dataclass(frozen=True)
+class BrowserLoginState:
+    logged_in: bool
+    display_name: str | None
+    checked_at: datetime
 
 
 class EdgeBridge:
@@ -123,8 +155,10 @@ class EdgeBridge:
         self.pending: dict[str, PendingPage] = {}
         self.last_seen: dict[tuple[str, str], float] = {}
         self.protocol_versions: dict[str, int] = {}
+        self.login_states: dict[tuple[str, str], BrowserLoginState] = {}
         self.selected_browser = "edge"
-        self.jd_pacer = JdVisitPacer()
+        self.jd_pacer = JdVisitPacer(platform_label="JD")
+        self.taobao_pacer = JdVisitPacer(platform_label="Taobao/Tmall")
         self.browser_launcher = capture_browser_launcher
         self.browser_start_lock = asyncio.Lock()
         self.browser_connect_timeout = 30.0
@@ -151,14 +185,63 @@ class EdgeBridge:
     def connected_browsers(self) -> list[str]:
         now = time.monotonic()
         return [
-            browser for browser in ("edge", "chrome", "firefox")
+            browser for browser in ("edge", "chrome")
             if any(
                 now - self.last_seen.get((browser, platform), 0) <= CONNECTED_TTL_SECONDS
                 for platform in PLATFORMS
             )
         ]
 
-    async def fetch(self, listing: Listing) -> PriceQuote:
+    def update_login_status(self, browser: str, statuses: dict[str, dict]) -> None:
+        if browser not in BROWSERS:
+            raise ValueError("Unsupported capture browser")
+        checked_at = datetime.now(UTC)
+        for platform, value in statuses.items():
+            if platform not in PLATFORMS or not isinstance(value, dict):
+                continue
+            logged_in = value.get("logged_in")
+            if not isinstance(logged_in, bool):
+                continue
+            display_name = value.get("display_name")
+            if not isinstance(display_name, str) or not display_name.strip():
+                display_name = None
+            self.login_states[(browser, platform)] = BrowserLoginState(
+                logged_in=logged_in,
+                display_name=display_name[:100] if display_name else None,
+                checked_at=checked_at,
+            )
+
+    def login_status(self, platform: str) -> BrowserLoginState | None:
+        if platform not in PLATFORMS:
+            return None
+        state = self.login_states.get((self.selected_browser, platform))
+        if state is None:
+            return None
+        # A confirmed logout remains actionable even after the browser closes;
+        # clear it only when the extension later reports a successful login.
+        if not state.logged_in:
+            return state
+        if not self.connected(platform):
+            return None
+        if (datetime.now(UTC) - state.checked_at).total_seconds() > CONNECTED_TTL_SECONDS:
+            return None
+        return state
+
+    def mark_login_required(self, platform: str) -> None:
+        if platform not in PLATFORMS:
+            return
+        self.login_states[(self.selected_browser, platform)] = BrowserLoginState(
+            logged_in=False,
+            display_name=None,
+            checked_at=datetime.now(UTC),
+        )
+
+    async def fetch(
+        self,
+        listing: Listing,
+        *,
+        enforce_interval: bool = True,
+    ) -> PriceQuote:
         platform = listing.platform
         if platform not in PLATFORMS:
             raise ValueError("Unsupported Edge platform")
@@ -168,10 +251,23 @@ class EdgeBridge:
         else:
             from app.adapters.taobao.adapter import _listing_target
             url = _listing_target(listing.url)
-        observation = await self.observe(platform, url, listing.platform_sku_id)
+        if enforce_interval:
+            observation = await self.observe(platform, url, listing.platform_sku_id)
+        else:
+            observation = await self.observe(
+                platform,
+                url,
+                listing.platform_sku_id,
+                enforce_interval=False,
+            )
         try:
             quote = self._quote_from_observation(listing, observation)
-        except (CaptchaRequired, LoginRequired, ParseError, RateLimited):
+        except LoginRequired:
+            self.mark_login_required(platform)
+            if not (platform == "taobao" and observation.get("reused_tab")):
+                raise
+            quote = None
+        except (CaptchaRequired, ParseError, RateLimited):
             if not (platform == "taobao" and observation.get("reused_tab")):
                 raise
             quote = None
@@ -182,9 +278,18 @@ class EdgeBridge:
                 "Taobao listing {} reused tab was unusable; opening a fresh visible tab",
                 listing.id,
             )
-            observation = await self.observe(
-                platform, url, listing.platform_sku_id, force_new_tab=True
-            )
+            if enforce_interval:
+                observation = await self.observe(
+                    platform, url, listing.platform_sku_id, force_new_tab=True
+                )
+            else:
+                observation = await self.observe(
+                    platform,
+                    url,
+                    listing.platform_sku_id,
+                    force_new_tab=True,
+                    enforce_interval=False,
+                )
             quote = self._quote_from_observation(listing, observation)
         return quote
 
@@ -241,6 +346,8 @@ class EdgeBridge:
                 observation.get("title_texts", []),
             )
         except (CaptchaRequired, LoginRequired) as exc:
+            if isinstance(exc, LoginRequired):
+                self.mark_login_required(platform)
             # The browser profile is independent of the app's account.
             # Keep this listing scheduled for the next interval.
             raise RateLimited(f"浏览器扩展的淘宝页面受限：{exc}") from exc
@@ -248,19 +355,26 @@ class EdgeBridge:
     async def observe(
         self, platform: str, url: str, sku_id: str | None = None,
         kind: str = "product", force_new_tab: bool = False,
+        enforce_interval: bool = True,
     ) -> dict:
         if platform not in PLATFORMS or kind != "product":
             raise ValueError("Unsupported browser observation")
         async def visit() -> dict:
-            bootstrap_token = await self._ensure_browser_connected(platform, url)
+            bootstrap = await self._ensure_browser_connected(platform, url)
+            bootstrap_token = bootstrap[0] if bootstrap else None
+            bootstrap_close_window = bootstrap[1] if bootstrap else False
             return await self._request_observation(
-                platform, url, sku_id, kind, force_new_tab, bootstrap_token
+                platform, url, sku_id, kind, force_new_tab,
+                bootstrap_token, bootstrap_close_window,
             )
-        if platform == "jd":
-            return await self.jd_pacer.run(visit)
-        return await visit()
+        if not enforce_interval:
+            return await visit()
+        pacer = self.jd_pacer if platform == "jd" else self.taobao_pacer
+        return await pacer.run(visit)
 
-    async def _ensure_browser_connected(self, platform: str, url: str) -> str | None:
+    async def _ensure_browser_connected(
+        self, platform: str, url: str,
+    ) -> tuple[str, bool] | None:
         if self.connected(platform):
             return None
         async with self.browser_start_lock:
@@ -268,13 +382,15 @@ class EdgeBridge:
                 return None
             bootstrap_token = uuid4().hex
             try:
-                await self.browser_launcher.launch(self.selected_browser, bootstrap_token)
+                launch = await self.browser_launcher.launch(
+                    self.selected_browser, bootstrap_token
+                )
             except (FileNotFoundError, OSError) as exc:
                 raise RateLimited(str(exc)) from exc
             deadline = time.monotonic() + self.browser_connect_timeout
             while time.monotonic() < deadline:
                 if self.connected(platform):
-                    return bootstrap_token
+                    return bootstrap_token, launch.close_window
                 await asyncio.sleep(self.browser_connect_poll)
             raise RateLimited(
                 f"已启动所选浏览器，但{platform}采价扩展未连接；请确认扩展已安装并启用"
@@ -283,6 +399,7 @@ class EdgeBridge:
     async def _request_observation(
         self, platform: str, url: str, sku_id: str | None, kind: str,
         force_new_tab: bool = False, bootstrap_token: str | None = None,
+        bootstrap_close_window: bool = False,
     ) -> dict:
         loop = asyncio.get_running_loop()
         request_id = uuid4().hex
@@ -296,6 +413,7 @@ class EdgeBridge:
             claimed_event=asyncio.Event(),
             force_new_tab=force_new_tab,
             bootstrap_token=bootstrap_token,
+            bootstrap_close_window=bootstrap_close_window,
         )
         self.pending[request_id] = pending
         await self.queue.put(request_id)
@@ -312,7 +430,10 @@ class EdgeBridge:
                     token = uuid4().hex
                     pending.bootstrap_token = token
                     try:
-                        await self.browser_launcher.launch(self.selected_browser, token)
+                        launch = await self.browser_launcher.launch(
+                            self.selected_browser, token
+                        )
+                        pending.bootstrap_close_window = launch.close_window
                     except (FileNotFoundError, OSError) as exc:
                         raise RateLimited(str(exc)) from exc
                     await self.queue.put(request_id)
@@ -360,8 +481,9 @@ class EdgeBridge:
                 "sku_id": pending.sku_id,
                 "kind": pending.kind,
                 "force_new_tab": pending.force_new_tab,
-                "isolated_window": True,
+                "isolated_window": pending.bootstrap_close_window,
                 "bootstrap_token": pending.bootstrap_token,
+                "bootstrap_close_window": pending.bootstrap_close_window,
             }
         return None
 

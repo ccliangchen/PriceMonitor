@@ -486,7 +486,12 @@ def _parse_coupons(text: str, page_price_cents: int | None) -> tuple[int, list[d
                 "percent": percent,
                 "threshold_cents": None,
                 "amount_cents": None,
-                "applied": True,
+                # A percentage badge such as “领取政府补贴4%” only says that
+                # a subsidy can be claimed.  Without an explicit subsidy-after
+                # price we must not treat it as already reflected in the page
+                # price (Chrome's current Tmall layout uses exactly this form).
+                "applied": False,
+                "requires_claim": True,
             }
         )
 
@@ -846,12 +851,19 @@ def parse_product_page(
         amount for value in prices
         if (amount := parse_price_cents(value)) is not None
     }
+    has_applied_amount_discount = any(
+        bool(item.get("applied")) and bool(item.get("amount_cents"))
+        for item in breakdown
+    )
     if (
         selector_price is not None
         and page_price == selector_price
         and visible_prices == {selector_price}
-        and original_from_label is None
-        and not breakdown
+        # Tmall's Chrome AB layout calls the only displayed current price
+        # “优惠前”.  It is still a reliable baseline when the label amount is
+        # exactly the unique price extracted from the main price block.
+        and original_from_label in (None, selector_price)
+        and not has_applied_amount_discount
         and coupon_total == 0
     ):
         page_confidence = "high"

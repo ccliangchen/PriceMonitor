@@ -7,8 +7,7 @@ from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.adapters.base import PlatformAdapter, PriceQuote
-from app.adapters.registry import get_adapter
+from app.adapters.base import PriceQuote
 from app.core.db import session_scope
 from app.core.exceptions import (
     CaptchaRequired,
@@ -17,91 +16,30 @@ from app.core.exceptions import (
     RateLimited,
     ShopNotAllowed,
 )
-from app.core.models import Account, JobRun, Listing, PriceSnapshot, Product, utcnow
+from app.core.models import JobRun, Listing, PriceSnapshot, Product, utcnow
 from app.core.platforms import platform_label
 from app.core.price_engine import record_product_snapshot, save_price_snapshot
-from app.core.settings_store import load_settings
-from app.services.checkout import effective_quotes
 from app.services.edge_bridge import edge_bridge
 from app.services.notifications import send_new_low_notification
 
-_poll_lock = asyncio.Lock()
+_automatic_poll_lock = asyncio.Lock()
+_manual_poll_lock = asyncio.Lock()
 MAX_CONSECUTIVE_FAILURES = 3
 
 
 async def _fetch_listing_quote(
-    listing: Listing, account: Account | None, adapter: PlatformAdapter
+    listing: Listing,
+    *_legacy_args: object,
+    enforce_interval: bool = True,
 ) -> PriceQuote:
-    if listing.platform == "jd":
-        return await edge_bridge.fetch(listing)
-    if listing.platform != "taobao":
-        return await adapter.fetch_page_price(listing, account)
-    if account is None or account.status != "logged_in":
-        return await edge_bridge.fetch(listing)
-
-    try:
-        direct_quote = await adapter.fetch_page_price(listing, account)
-    except ShopNotAllowed:
-        raise
-    except Exception as direct_error:
-        logger.warning(
-            "Taobao listing {} direct capture failed ({}); starting selected browser if needed",
-            listing.id,
-            direct_error,
-        )
-        try:
-            browser_quote = await edge_bridge.fetch(listing)
-            if browser_quote.status != "ok":
-                browser_quote.error = (
-                    f"淘宝应用内浏览器访问受限：{direct_error}；"
-                    f"所选浏览器扩展未读到完整商品页：{browser_quote.error or browser_quote.status}"
-                )
-            return browser_quote
-        except ShopNotAllowed:
-            raise
-        except Exception as edge_error:
-            raise RateLimited(
-                f"淘宝直接抓取失败：{direct_error}；浏览器扩展备用抓取失败：{edge_error}"
-            ) from edge_error
-
-    if direct_quote.status == "ok" and direct_quote.confidence != "low":
-        return direct_quote
-    logger.warning(
-        "Taobao listing {} direct capture returned {} confidence={} price={} page={}; trying selected browser",
-        listing.id,
-        direct_quote.status,
-        direct_quote.confidence,
-        direct_quote.effective_price_cents,
-        direct_quote.page_price_cents,
-    )
-    try:
-        browser_quote = await edge_bridge.fetch(listing)
-        if browser_quote.status == "ok":
-            return browser_quote
-        if direct_quote.status == "ok":
-            logger.warning(
-                "Taobao listing {} selected browser returned {}; retaining direct low-confidence quote",
-                listing.id,
-                browser_quote.status,
-            )
-            direct_quote.error = (
-                "淘宝直读价格尚未核实，浏览器扩展返回访问异常页；本轮未更新价格"
-            )
-            return direct_quote
-        return browser_quote
-    except ShopNotAllowed:
-        raise
-    except Exception as edge_error:
-        if direct_quote.status == "ok":
-            return direct_quote
-        raise RateLimited(
-            f"淘宝直接抓取失败：{direct_quote.error or direct_quote.status}；"
-            f"浏览器扩展备用抓取失败：{edge_error}"
-        ) from edge_error
+    """All platforms use the selected browser extension as the only capture path."""
+    if not enforce_interval:
+        return await edge_bridge.fetch(listing, enforce_interval=False)
+    return await edge_bridge.fetch(listing)
 
 
 async def poll_all() -> None:
-    async with _poll_lock:
+    async with _automatic_poll_lock:
         with session_scope() as db:
             product_ids = list(
                 db.scalars(
@@ -117,17 +55,18 @@ async def poll_all() -> None:
                 logger.info("Waiting {:.1f}s before polling next product", delay)
                 await asyncio.sleep(delay)
             try:
-                await _poll_product(product_id)
+                await _poll_product(product_id, enforce_interval=True)
             except Exception:
                 logger.exception("Polling product {} failed", product_id)
 
 
 async def poll_product(product_id: int) -> None:
-    async with _poll_lock:
-        await _poll_product(product_id)
+    """Run a user-requested refresh without automatic-poll pacing."""
+    async with _manual_poll_lock:
+        await _poll_product(product_id, enforce_interval=False)
 
 
-async def _poll_product(product_id: int) -> None:
+async def _poll_product(product_id: int, *, enforce_interval: bool = True) -> None:
     with session_scope() as db:
         product = db.get(Product, product_id)
         if product is None or not product.monitoring_enabled:
@@ -136,14 +75,9 @@ async def _poll_product(product_id: int) -> None:
         if not listings:
             return
 
-        accounts = {
-            account.platform: account
-            for account in db.scalars(select(Account).order_by(Account.id)).all()
-        }
-
         quotes: list[tuple[Listing, PriceQuote]] = []
         for index, listing in enumerate(listings):
-            if index > 0:
+            if index > 0 and enforce_interval:
                 delay = random.uniform(20, 40)
                 logger.info("Waiting {:.1f}s before polling next listing", delay)
                 await asyncio.sleep(delay)
@@ -152,7 +86,6 @@ async def _poll_product(product_id: int) -> None:
                 break
 
             label = platform_label(listing.platform)
-            account = accounts.get(listing.platform)
             if listing.platform == "taobao" and listing.capture_mode != "primary":
                 listing.capture_mode = "primary"
                 db.commit()
@@ -165,16 +98,11 @@ async def _poll_product(product_id: int) -> None:
             db.add(job)
             db.commit()
 
-            adapter = get_adapter(listing.platform)
-            if adapter is None:
-                job.status = "failed"
-                job.error_message = f"No adapter for {listing.platform}"
-                job.finished_at = utcnow()
-                db.commit()
-                continue
-
             try:
-                quote = await _fetch_listing_quote(listing, account, adapter)
+                quote = await _fetch_listing_quote(
+                    listing,
+                    enforce_interval=enforce_interval,
+                )
                 _hold_unconfirmed_jd_drop(db, listing, quote)
                 save_price_snapshot(db, listing, quote)
                 if quote.status == "ok" and quote.confidence == "high" and not listing.shop_verified:
@@ -192,8 +120,6 @@ async def _poll_product(product_id: int) -> None:
                 else:
                     await _maybe_pause_after_failures(db, listing, quote.error)
             except LoginRequired as exc:
-                if listing.platform != "jd" and account is not None:
-                    account.status = "needs_login"
                 save_price_snapshot(
                     db,
                     listing,
@@ -283,15 +209,8 @@ async def _poll_product(product_id: int) -> None:
         if not product.monitoring_enabled or not quotes:
             return
 
-        # Fresh checkout prices are authoritative; otherwise use fresh page
-        # estimates. This prevents a later page poll from overwriting a
-        # recently calibrated checkout price.
-        checkout_hours = int(load_settings(db)["checkout_interval_hours"])
-        effective = effective_quotes(
-            db,
-            product,
-            checkout_fresh_seconds=checkout_hours * 3600,
-        )
+        # Extension page quotes are now the only source eligible for comparison.
+        effective = quotes
         if not effective:
             return
 

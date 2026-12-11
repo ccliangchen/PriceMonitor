@@ -139,7 +139,7 @@ export function Onboarding({ onFinished }: { onFinished: () => void }): JSX.Elem
               <div className="mt-4 grid gap-3 sm:grid-cols-3">
                 {[
                   { icon: ShieldCheck, title: '自行管理链接', text: '商品与链接由你手动归组' },
-                  { icon: LockKeyhole, title: '不保存密码', text: '只保留本机登录态' },
+                  { icon: LockKeyhole, title: '不保存密码', text: '登录态只留在所选浏览器' },
                   { icon: ShieldAlert, title: '不自动下单', text: '只读取价格，不提交订单' }
                 ].map(({ icon: Icon, title, text }) => (
                   <div key={title} className="rounded-xl border border-slate-200 p-3">
@@ -271,7 +271,7 @@ export function Onboarding({ onFinished }: { onFinished: () => void }): JSX.Elem
                   准备完成
                 </div>
                 <p className="mt-1 text-xs leading-5 text-emerald-800">
-                  接下来到“账号管理”查看 Edge、Chrome 或 Firefox 扩展安装步骤；同一个扩展负责读取京东链接与价格，以及淘宝直接读取失败时的备用通道。先建立商品，再选择商品添加链接；店铺类型不影响监测。
+                  接下来到“账号管理”选择 Edge 或 Google Chrome、安装扩展并在该浏览器中登录京东与淘宝。同一个扩展负责两个平台的链接读取、登录检测和价格监测。先建立商品，再选择商品添加链接；店铺类型不影响监测。
                 </p>
               </div>
 

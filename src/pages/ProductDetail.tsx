@@ -8,7 +8,6 @@ import {
   Pause,
   Play,
   RefreshCw,
-  ShieldAlert,
   Tag,
   Trash2
 } from 'lucide-react'
@@ -18,16 +17,13 @@ import { PageHeader } from '@/components/PageHeader'
 import { PlatformBadge } from '@/components/PlatformBadge'
 import { PriceChart } from '@/components/PriceChart'
 import {
-  calibrateListing,
   deleteProduct,
   fetchListingPrices,
   fetchPrices,
   fetchProduct,
-  fetchSettings,
   refreshProduct,
   updateProductMonitoring,
-  updateListing,
-  verifyListing
+  updateListing
 } from '@/lib/api'
 import {
   formatDateTime,
@@ -78,29 +74,8 @@ export default function ProductDetail(): JSX.Element {
     enabled: validId,
     refetchInterval: 10000
   })
-  const settings = useQuery({
-    queryKey: ['settings'],
-    queryFn: fetchSettings,
-    staleTime: 60000
-  })
-  const checkoutFreshHours = settings.data?.checkout_interval_hours ?? 6
   const refresh = useMutation({
     mutationFn: () => refreshProduct(productId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['product', productId] })
-      void queryClient.invalidateQueries({ queryKey: ['prices', productId] })
-      void queryClient.invalidateQueries({ queryKey: ['jobs'] })
-    }
-  })
-  const verify = useMutation({
-    mutationFn: (listingId: number) => verifyListing(listingId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['product', productId] })
-      void queryClient.invalidateQueries({ queryKey: ['jobs'] })
-    }
-  })
-  const calibrate = useMutation({
-    mutationFn: (listingId: number) => calibrateListing(listingId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['product', productId] })
       void queryClient.invalidateQueries({ queryKey: ['prices', productId] })
@@ -299,21 +274,6 @@ export default function ProductDetail(): JSX.Element {
         </section>
         <section className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="text-xs font-medium uppercase tracking-wider text-slate-400">
-            实付史低
-          </div>
-          <div className="mt-2 text-xl font-semibold text-slate-700">
-            {data.checkout_low_cents !== null
-              ? formatPrice(data.checkout_low_cents)
-              : '无实付记录'}
-          </div>
-          <div className="mt-2 text-xs text-slate-500">
-            {data.checkout_last_at
-              ? `最近校准 ${formatDateTime(data.checkout_last_at)}`
-              : '不影响自动页面价监控'}
-          </div>
-        </section>
-        <section className="rounded-2xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium uppercase tracking-wider text-slate-400">
             监测链接
           </div>
           <div className="mt-2 text-lg font-semibold text-slate-900">
@@ -392,17 +352,6 @@ export default function ProductDetail(): JSX.Element {
         <div className="mt-4 space-y-4">
           {data.listings.map((item) => {
             const itemCoupons = (item.coupon_breakdown ?? []) as CouponItem[]
-            const checkoutAt = item.checkout_captured_at
-              ? new Date(item.checkout_captured_at).getTime()
-              : null
-            const pageAt = item.price_captured_at
-              ? new Date(item.price_captured_at).getTime()
-              : null
-            const checkoutStale =
-              checkoutAt === null ||
-              Date.now() - checkoutAt > checkoutFreshHours * 3600 * 1000
-            const pageChangedFirst =
-              checkoutAt !== null && pageAt !== null && pageAt > checkoutAt
             const captchaPaused = item.platform !== 'taobao' && item.last_attempt_status === 'captcha'
             return (
               <div
@@ -421,7 +370,7 @@ export default function ProductDetail(): JSX.Element {
                       </span>
                     </div>
                     <div className="mt-1 text-xs text-slate-500">
-                      状态：{statusLabel(item.status)} · 采价：{item.platform === 'jd' ? '浏览器扩展' : '应用内浏览器优先，失败时使用扩展'} · 上次抓取：{formatDateTime(item.last_checked_at)}
+                      状态：{statusLabel(item.status)} · 采价：浏览器扩展 · 上次抓取：{formatDateTime(item.last_checked_at)}
                     </div>
                     <div className="mt-1 text-xs text-slate-500">{item.title}</div>
                   </div>
@@ -464,7 +413,7 @@ export default function ProductDetail(): JSX.Element {
                   </div>
                 </div>
 
-                <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   <div className="rounded-lg bg-white p-3">
                     <div className="text-[11px] text-slate-400">当前采纳价</div>
                     <div className="mt-1 text-sm font-semibold text-slate-900">
@@ -479,81 +428,7 @@ export default function ProductDetail(): JSX.Element {
                         : '暂无页面预估价'}
                     </div>
                   </div>
-                  <div className="rounded-lg bg-white p-3">
-                    <div className="text-[11px] text-slate-400">实付结算价</div>
-                    <div className="mt-1 text-sm font-medium text-slate-800">
-                      {item.checkout_price_cents !== null
-                        ? formatPrice(item.checkout_price_cents)
-                        : item.platform === 'jd'
-                          ? '未记录'
-                          : '未校准'}
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-slate-400">
-                      {item.checkout_captured_at
-                        ? formatDateTime(item.checkout_captured_at)
-                        : item.platform === 'jd'
-                          ? '京东价格自动读取 PC 商品页'
-                          : '手动校准后更新'}
-                    </div>
-                  </div>
                 </div>
-
-                {item.platform !== 'jd' ? (
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => calibrate.mutate(item.id)}
-                      disabled={
-                        calibrate.isPending ||
-                        item.status !== 'active' ||
-                        item.last_checkout_status === 'running'
-                      }
-                      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                    >
-                      {calibrate.isPending ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Tag className="h-3.5 w-3.5" />
-                      )}
-                      手动校准实付
-                    </button>
-                    <span className="text-[11px] text-slate-400">
-                      会打开可见浏览器走到确认订单页读取实付款，不会提交订单；如未自动跳转，请手动点击“立即购买”。
-                    </span>
-                  </div>
-                ) : null}
-                {item.platform !== 'jd' && (checkoutStale || pageChangedFirst) ? (
-                  <div className="mt-2 text-[11px] text-amber-700">
-                    {checkoutStale
-                      ? `实付结算价未校准或已超过 ${checkoutFreshHours} 小时（手动校准）；页面预估价正常抓取。`
-                      : '页面预估价在上次手动校准后发生变化，建议重新校准实付。'}
-                  </div>
-                ) : null}
-                {calibrate.isSuccess ? (
-                  <div className="mt-2 text-xs text-emerald-700">
-                    {calibrate.data?.message}
-                  </div>
-                ) : null}
-                {calibrate.isError ? (
-                  <div className="mt-2 text-xs text-rose-700">
-                    {calibrate.error instanceof Error
-                      ? calibrate.error.message
-                      : '校准失败'}
-                  </div>
-                ) : null}
-                {item.last_checkout_status === 'running' ? (
-                  <div className="mt-2 text-xs text-amber-700">
-                    结算校准进行中，请在弹出的浏览器窗口中操作；最多等待 3 分钟。
-                  </div>
-                ) : null}
-                {item.last_checkout_status === 'failed' ? (
-                  <div className="mt-2 text-xs text-rose-700">
-                    上次校准失败：{item.last_checkout_error ?? '未知错误'}
-                    {item.last_checkout_at
-                      ? `（${formatDateTime(item.last_checkout_at)}）`
-                      : ''}
-                  </div>
-                ) : null}
 
                 {item.last_attempt_status && item.last_attempt_status !== 'ok' ? (
                   <div className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${item.last_attempt_status === 'low_confidence' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
@@ -566,36 +441,9 @@ export default function ProductDetail(): JSX.Element {
                 {item.status === 'verifying' || captchaPaused ? (
                   <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
                     <div>
-                      {platformLabel(item.platform)}要求人工验证。点击下方按钮，在弹出的 Edge
-                      窗口完成滑块/验证，完成后会自动恢复监控。
+                      {platformLabel(item.platform)}要求重新登录或验证。请在所选浏览器中完成验证后再恢复监控。
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => verify.mutate(item.id)}
-                      disabled={verify.isPending || item.status === 'verifying'}
-                      className="mt-2 inline-flex items-center gap-2 rounded-lg bg-amber-600 px-3 py-2 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
-                    >
-                      {verify.isPending || item.status === 'verifying' ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <ShieldAlert className="h-3.5 w-3.5" />
-                      )}
-                      {item.status === 'verifying'
-                        ? '验证中…'
-                        : `打开${platformLabel(item.platform)}验证页`}
-                    </button>
-                    {verify.isSuccess ? (
-                      <div className="mt-2 text-emerald-700">
-                        验证窗口已打开，请在弹窗中完成验证。
-                      </div>
-                    ) : null}
-                    {verify.isError ? (
-                      <div className="mt-2 text-rose-700">
-                        {verify.error instanceof Error
-                          ? verify.error.message
-                          : '打开验证页失败'}
-                      </div>
-                    ) : null}
+                    <Link to="/accounts" className="mt-2 inline-flex rounded-lg bg-amber-600 px-3 py-2 text-xs font-medium text-white hover:bg-amber-700">前往账号管理</Link>
                   </div>
                 ) : null}
 

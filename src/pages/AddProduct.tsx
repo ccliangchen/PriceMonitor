@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { PageHeader } from '@/components/PageHeader'
 import { PlatformBadge } from '@/components/PlatformBadge'
-import { bindListing, createProduct, fetchAccounts, fetchEdgeStatus, fetchProducts, refreshProduct, resolveListing } from '@/lib/api'
+import { bindListing, createProduct, fetchEdgeStatus, fetchProducts, refreshProduct, resolveListing } from '@/lib/api'
 import { shopTypeLabel } from '@/lib/format'
 import type { ListingPayload, ListingResolve } from '@/lib/types'
 
@@ -26,7 +26,6 @@ export default function AddProduct(): JSX.Element {
   const [searchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const products = useQuery({ queryKey: ['products'], queryFn: fetchProducts })
-  const accounts = useQuery({ queryKey: ['accounts'], queryFn: fetchAccounts })
   const edge = useQuery({ queryKey: ['edge-status'], queryFn: fetchEdgeStatus, refetchInterval: 5000 })
   const [name, setName] = useState('')
   const [notes, setNotes] = useState('')
@@ -34,7 +33,6 @@ export default function AddProduct(): JSX.Element {
   const [targetProductId, setTargetProductId] = useState(searchParams.get('productId') ?? '')
   const [resolved, setResolved] = useState<ListingResolve | null>(null)
   const platform = platformForUrl(url)
-  const account = accounts.data?.find((item) => item.platform === platform)
   const extensionReady = platform != null && edge.data?.platforms.includes(platform)
 
   const create = useMutation({
@@ -113,9 +111,8 @@ export default function AddProduct(): JSX.Element {
               {resolve.isPending ? '读取中…' : '读取链接信息'}
             </button>
           </form>
-          {resolve.isPending && platform === 'taobao' ? <p className="mt-3 text-xs text-slate-500">淘宝直接读取失败时会自动启动所选浏览器，并等待扩展从独立窗口返回。</p> : null}
-          {platform === 'jd' && !extensionReady ? <p className="mt-3 text-xs text-slate-500">读取京东链接时会自动启动所选浏览器；请确认扩展已安装并保持账号登录。<Link to="/accounts" className="underline">查看浏览器设置</Link></p> : null}
-          {platform === 'taobao' && account?.status !== 'logged_in' && !extensionReady ? <p className="mt-3 text-xs text-slate-500">淘宝应用账号未登录时会自动启动所选浏览器并使用扩展读取。<Link to="/accounts" className="underline">前往账号管理</Link></p> : null}
+          {resolve.isPending ? <p className="mt-3 text-xs text-slate-500">正在通过所选浏览器扩展读取页面；完成后采价标签会自动关闭。</p> : null}
+          {platform && !extensionReady ? <p className="mt-3 text-xs text-slate-500">读取链接时会自动启动所选浏览器；请确认扩展已安装并保持对应平台账号登录。<Link to="/accounts" className="underline">查看账号与扩展状态</Link></p> : null}
           {resolve.isError ? <p className="mt-3 text-sm text-rose-600">{resolve.error instanceof Error ? resolve.error.message : '链接读取失败'}</p> : null}
           {resolved ? (
             <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4">

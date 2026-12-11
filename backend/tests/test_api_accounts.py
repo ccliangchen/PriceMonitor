@@ -1,18 +1,44 @@
-from sqlalchemy import select
+from datetime import UTC, datetime
 
 from app.adapters.base import ListingInfo
-from app.core.db import session_scope
 from app.core.exceptions import RateLimited
-from app.core.models import Account
+from app.services.edge_bridge import BrowserLoginState, edge_bridge
 
 
-def test_account_list_creates_platform_accounts(client):
+def test_account_list_reports_unknown_until_extension_connects(client):
     response = client.get("/api/v1/accounts")
 
     assert response.status_code == 200
     accounts = response.json()
     assert [item["platform"] for item in accounts] == ["jd", "taobao"]
-    assert all(item["status"] == "needs_login" for item in accounts)
+    assert all(item["status"] == "unknown" for item in accounts)
+    assert all(item["browser"] == "edge" for item in accounts)
+
+
+def test_account_list_reports_browser_login_state(client, monkeypatch):
+    now = datetime.now(UTC)
+    monkeypatch.setattr("app.services.edge_bridge.edge_bridge.connected", lambda _: True)
+    previous = edge_bridge.login_states.copy()
+    try:
+        edge_bridge.login_states[("edge", "jd")] = BrowserLoginState(True, "jd-user", now)
+        response = client.get("/api/v1/accounts")
+        jd = response.json()[0]
+        assert jd["status"] == "logged_in"
+        assert jd["display_name"] == "jd-user"
+    finally:
+        edge_bridge.login_states = previous
+
+
+def test_login_opens_selected_browser_page(client, monkeypatch):
+    opened = []
+
+    async def open_page(browser, url):
+        opened.append((browser, url))
+
+    monkeypatch.setattr("app.api.routes_accounts.capture_browser_launcher.open_login_page", open_page)
+    response = client.post("/api/v1/accounts/jd/login")
+    assert response.status_code == 200
+    assert opened == [(edge_bridge.selected_browser, "https://passport.jd.com/new/login.aspx")]
 
 
 def test_jd_resolve_reports_extension_that_did_not_connect_after_start(client, monkeypatch):
@@ -52,33 +78,16 @@ def test_resolve_rejects_unknown_platform(client):
     assert response.status_code == 422
 
 
-def test_resolve_taobao_with_fake_adapter(client, monkeypatch):
-    client.get("/api/v1/accounts")
-    with session_scope() as db:
-        account = db.scalars(
-            select(Account).where(Account.platform == "taobao")
-        ).first()
-        assert account is not None
-        account.status = "logged_in"
-        db.commit()
+def test_resolve_taobao_with_extension_metadata(client, monkeypatch):
+    async def fake_extension(platform, url):
+        return ListingInfo(
+            platform="taobao", url=url, title="iQOO Neo11 12GB+256GB",
+            shop_name="iQOO手机官方旗舰店", shop_type="official_flagship",
+            platform_item_id="824950233983", platform_sku_id="4403221617613",
+            evidence={"official_badge": "true", "shop_brand": "iQOO"},
+        )
 
-    class FakeAdapter:
-        async def resolve_listing(self, url, account):
-            return ListingInfo(
-                platform="taobao",
-                url=url,
-                title="iQOO Neo11 12GB+256GB",
-                shop_name="iQOO手机官方旗舰店",
-                shop_type="official_flagship",
-                platform_item_id="824950233983",
-                platform_sku_id="4403221617613",
-                evidence={"official_badge": "true", "shop_brand": "iQOO"},
-            )
-
-    monkeypatch.setattr(
-        "app.api.routes_listings.get_adapter",
-        lambda platform: FakeAdapter(),
-    )
+    monkeypatch.setattr("app.api.routes_listings.resolve_with_browser_extension", fake_extension)
 
     response = client.post(
         "/api/v1/listings/resolve",

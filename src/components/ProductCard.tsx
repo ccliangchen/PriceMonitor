@@ -62,12 +62,6 @@ export function ProductCard({ product }: { product: ProductSummary }): JSX.Eleme
             {product.history_low_platform === 'jd' ? '京东' : product.history_low_platform === 'taobao' ? '淘宝/天猫' : ''}
             {product.history_low_shop_name ? ` · ${product.history_low_shop_name}` : ''}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">实付史低</div>
-          <div className="text-xs text-slate-600">
-            {product.checkout_low_cents !== null
-              ? formatPrice(product.checkout_low_cents)
-              : '未校准'}
-          </div>
         </div>
       </div>
 

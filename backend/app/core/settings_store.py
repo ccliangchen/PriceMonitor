@@ -21,6 +21,10 @@ def load_settings(db: Session) -> dict[str, Any]:
     for row in db.query(Setting).all():
         if row.key in data:
             data[row.key] = row.value
+    if data["capture_browser"] not in {"edge", "chrome"}:
+        # Older releases allowed Firefox. Keep existing databases usable after
+        # support is removed by falling back to the default Chromium browser.
+        data["capture_browser"] = "edge"
     return data
 
 

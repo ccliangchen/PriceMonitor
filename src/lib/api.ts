@@ -62,9 +62,9 @@ export function fetchAccounts(): Promise<Account[]> {
 }
 
 export function fetchEdgeStatus(): Promise<{
-  selected_browser: 'edge' | 'chrome' | 'firefox'
+  selected_browser: 'edge' | 'chrome'
   jd_frequency_warning: boolean
-  connected_browsers: Array<'edge' | 'chrome' | 'firefox'>
+  connected_browsers: Array<'edge' | 'chrome'>
   connected: boolean
   platforms: string[]
   pending: number
@@ -74,10 +74,6 @@ export function fetchEdgeStatus(): Promise<{
 
 export function startLogin(platform: string): Promise<{ started: boolean; message: string }> {
   return apiRequest('POST', `/api/v1/accounts/${platform}/login`)
-}
-
-export function logoutAccount(platform: string): Promise<Account> {
-  return apiRequest<Account>('POST', `/api/v1/accounts/${platform}/logout`)
 }
 
 export function checkAccount(platform: string): Promise<Account> {
@@ -134,29 +130,11 @@ export function refreshProduct(productId: number): Promise<{ queued: boolean }> 
   return apiRequest('POST', `/api/v1/products/${productId}/refresh`)
 }
 
-export function verifyListing(
-  listingId: number
-): Promise<{ started: boolean; message: string }> {
-  return apiRequest('POST', `/api/v1/listings/${listingId}/verify`)
-}
-
-export function calibrateListing(
-  listingId: number
-): Promise<{ started: boolean; message: string }> {
-  return apiRequest('POST', `/api/v1/listings/${listingId}/checkout-calibrate`)
-}
-
 export function updateListing(
   listingId: number,
   status: 'active' | 'paused'
 ): Promise<{ id: number; status: string }> {
   return apiRequest('PATCH', `/api/v1/listings/${listingId}`, { status })
-}
-
-export function calibrateProduct(
-  productId: number
-): Promise<{ started: number; listing_ids: number[]; message: string }> {
-  return apiRequest('POST', `/api/v1/products/${productId}/checkout-calibrate`)
 }
 
 export async function deleteProduct(productId: number): Promise<void> {

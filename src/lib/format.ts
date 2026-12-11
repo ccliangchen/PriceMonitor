@@ -84,6 +84,7 @@ export function statusLabel(status: string): string {
     logged_in: '已登录',
     logging_in: '登录中',
     needs_login: '未登录',
+    unknown: '等待浏览器检测',
     sent: '已发送',
     pending: '待发送'
   }

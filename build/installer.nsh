@@ -13,7 +13,8 @@
 !macro customInstall
   WriteRegStr HKCU "Software\Microsoft\Edge\NativeMessagingHosts\com.pricemonitor.jd_edge" "" "$INSTDIR\resources\backend\edge-native-host.json"
   WriteRegStr HKCU "Software\Google\Chrome\NativeMessagingHosts\com.pricemonitor.jd_edge" "" "$INSTDIR\resources\backend\edge-native-host.json"
-  WriteRegStr HKCU "Software\Mozilla\NativeMessagingHosts\com.pricemonitor.jd_edge" "" "$INSTDIR\resources\backend\com.pricemonitor.jd_edge.json"
+  ; Remove the obsolete registration left by releases that supported Firefox.
+  DeleteRegKey HKCU "Software\Mozilla\NativeMessagingHosts\com.pricemonitor.jd_edge"
 !macroend
 
 ; Electron registers the login item at runtime; remove it on uninstall so a
@@ -21,6 +22,7 @@
 !macro customUnInstall
   DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\com.pricemonitor.jd_edge"
   DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\com.pricemonitor.jd_edge"
+  ; Also clean up the obsolete registration when upgrading or uninstalling.
   DeleteRegKey HKCU "Software\Mozilla\NativeMessagingHosts\com.pricemonitor.jd_edge"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "com.pricemonitor.app"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "PriceMonitor"

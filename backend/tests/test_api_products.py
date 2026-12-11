@@ -400,6 +400,21 @@ def test_products_list_and_jobs(client):
     assert isinstance(status.json()["serverchan_configured"], bool)
 
 
+def test_manual_refresh_endpoint_has_no_time_cooldown(client, monkeypatch):
+    product_id = client.post("/api/v1/products", json=product_payload()).json()["id"]
+    calls = []
+
+    async def refresh(item_id):
+        calls.append(item_id)
+
+    monkeypatch.setattr("app.api.routes_products.poll_product", refresh)
+    first = client.post(f"/api/v1/products/{product_id}/refresh")
+    second = client.post(f"/api/v1/products/{product_id}/refresh")
+
+    assert first.status_code == second.status_code == 200
+    assert calls == [product_id, product_id]
+
+
 def test_bind_second_platform_listing(client):
     product_id = client.post("/api/v1/products", json=product_payload()).json()["id"]
     listing = {

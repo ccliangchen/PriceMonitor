@@ -52,7 +52,6 @@ export default function SettingsPage(): JSX.Element {
 
   const [pollInterval, setPollInterval] = useState(30)
   const [captureBrowser, setCaptureBrowser] = useState<CaptureBrowser>('edge')
-  const [checkoutHours, setCheckoutHours] = useState(6)
   const [channel, setChannel] = useState<NotificationChannel>('serverchan')
   const [closeToTray, setCloseToTray] = useState(true)
   const [autoStart, setAutoStart] = useState(false)
@@ -65,7 +64,6 @@ export default function SettingsPage(): JSX.Element {
     }
     setPollInterval(data.poll_interval_minutes)
     setCaptureBrowser(data.capture_browser)
-    setCheckoutHours(data.checkout_interval_hours)
     setChannel(data.notification_channel)
     setCloseToTray(data.close_to_tray)
     setAutoStart(data.auto_start)
@@ -115,7 +113,6 @@ export default function SettingsPage(): JSX.Element {
     settingsMutation.mutate({
       capture_browser: captureBrowser,
       poll_interval_minutes: pollInterval,
-      checkout_interval_hours: checkoutHours,
       notification_channel: channel,
       close_to_tray: closeToTray,
       auto_start: autoStart
@@ -160,7 +157,7 @@ export default function SettingsPage(): JSX.Element {
         >
           <h2 className="text-sm font-semibold text-slate-900">监测</h2>
           <p className="mt-1 text-xs leading-5 text-slate-500">
-            轮询间隔默认 30 分钟，修改后保存即重新排程。价格以页面预估价为主，自动结算已停用；如需核对实付，可在商品详情页手动校准。
+            轮询间隔默认 30 分钟，修改后保存即重新排程。京东、淘宝和天猫统一通过所选浏览器扩展采价。
           </p>
 
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -177,20 +174,6 @@ export default function SettingsPage(): JSX.Element {
               <span className="mt-1 block text-xs font-normal text-slate-400">10–180</span>
             </label>
 
-            <label className={labelClass}>
-              实付参考有效期（小时）
-              <input
-                type="number"
-                min={4}
-                max={12}
-                value={checkoutHours}
-                onChange={(event) => setCheckoutHours(Number(event.target.value))}
-                className={inputClass}
-              />
-              <span className="mt-1 block text-xs font-normal text-slate-400">
-                超过该时长会提示手动校准实付；不影响页面预估价
-              </span>
-            </label>
           </div>
 
           <label className={`${labelClass} mt-5 block`}>
@@ -202,10 +185,9 @@ export default function SettingsPage(): JSX.Element {
             >
               <option value="edge">Microsoft Edge</option>
               <option value="chrome">Google Chrome</option>
-              <option value="firefox">Mozilla Firefox</option>
             </select>
             <span className="mt-1 block text-xs font-normal text-slate-500">
-              三个浏览器只能选择其一；保存后立即切换。也可在“账号管理”随时切换。
+              Edge 和 Google Chrome 只能选择其一；保存后立即切换。也可在“账号管理”随时切换。
             </span>
           </label>
 
@@ -389,7 +371,7 @@ export default function SettingsPage(): JSX.Element {
               ) : null}
             </div>
             <p className="mt-3 text-xs leading-5 text-slate-500">
-              SQLite、日志、浏览器登录态和临时文件都在这个目录；卸载默认保留。
+              SQLite、日志和临时文件都在这个目录；平台登录态保存在所选浏览器中，卸载应用不会修改浏览器账号。
             </p>
           </section>
 

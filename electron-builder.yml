@@ -14,8 +14,6 @@ extraResources:
     to: backend
   - from: backend/packaging/edge-native-host.json
     to: backend/edge-native-host.json
-  - from: backend/packaging/com.pricemonitor.jd_edge.json
-    to: backend/com.pricemonitor.jd_edge.json
   - from: extension
     to: edge-extension
 compression: normal

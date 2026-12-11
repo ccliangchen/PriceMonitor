@@ -26,13 +26,30 @@ async def status() -> dict:
 
 
 class ClaimRequest(BaseModel):
-    browser: Literal["edge", "chrome", "firefox"] = "edge"
+    browser: Literal["edge", "chrome"] = "edge"
     capabilities: list[str] = Field(default_factory=lambda: ["jd"], max_length=3)
     protocol_version: int = Field(default=1, ge=1, le=2)
+    login_status: dict[Literal["jd", "taobao"], dict] = Field(default_factory=dict)
+
+
+def _legacy_login_status(capabilities: list[str]) -> dict[str, dict[str, bool]]:
+    """Read cookie-free login booleans forwarded by pre-0.1.14 native hosts."""
+    for capability in capabilities:
+        if len(capability) != 7 or not capability.startswith("auth:"):
+            continue
+        values = capability[5:]
+        if any(value not in "01?" for value in values):
+            continue
+        return {
+            platform: {"logged_in": value == "1"}
+            for platform, value in zip(("jd", "taobao"), values, strict=True)
+            if value != "?"
+        }
+    return {}
 
 
 class PageObservation(BaseModel):
-    browser: Literal["edge", "chrome", "firefox"] = "edge"
+    browser: Literal["edge", "chrome"] = "edge"
     url: str = Field(default="", max_length=2048)
     title: str = Field(default="", max_length=1024)
     title_texts: list[str] = Field(default_factory=list, max_length=100)
@@ -50,6 +67,9 @@ class PageObservation(BaseModel):
 
 @router.post("/claim")
 async def claim(payload: ClaimRequest) -> dict:
+    login_status = _legacy_login_status(payload.capabilities)
+    login_status.update(payload.login_status)
+    edge_bridge.update_login_status(payload.browser, login_status)
     capabilities = set(payload.capabilities)
     return {"job": edge_bridge.claim(capabilities, payload.browser, payload.protocol_version)}
 

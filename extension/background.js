@@ -3,13 +3,12 @@ const CAPABILITIES = ['jd', 'taobao']
 const browserApi = globalThis.browser ?? globalThis.chrome
 const userAgent = navigator.userAgent
 const edgeBrand = navigator.userAgentData?.brands?.some((item) => item.brand === 'Microsoft Edge')
-let BROWSER = 'chrome'
-if (/Firefox\//.test(userAgent)) BROWSER = 'firefox'
-else if (/Edg\//.test(userAgent) || edgeBrand) BROWSER = 'edge'
+const BROWSER = /Edg\//.test(userAgent) || edgeBrand ? 'edge' : 'chrome'
 let port = null
 let awaiting = false
 let busy = false
 let claimTimer = null
+let readingStatus = false
 
 function setStatus(message) {
   browserApi.storage.local.set({ status: message, updatedAt: new Date().toLocaleString() })
@@ -25,6 +24,69 @@ function send(message) {
     awaiting = false
     setStatus(`通信失败：${String(error)}`)
     return false
+  }
+}
+
+function cookieMap(cookies) {
+  return new Map((cookies || []).map((cookie) => [cookie.name, cookie.value]))
+}
+
+function readableName(value) {
+  if (!value) return undefined
+  try { return decodeURIComponent(value).slice(0, 100) } catch { return String(value).slice(0, 100) }
+}
+
+async function readLoginStatus() {
+  try {
+    const [jdCookies, taobaoCookies, tmallCookies] = await Promise.all([
+      browserApi.cookies.getAll({ domain: 'jd.com' }),
+      browserApi.cookies.getAll({ domain: 'taobao.com' }),
+      browserApi.cookies.getAll({ domain: 'tmall.com' })
+    ])
+    const jd = cookieMap(jdCookies)
+    const taobao = cookieMap([...(taobaoCookies || []), ...(tmallCookies || [])])
+    const jdLoggedIn = (jd.has('pt_key') && jd.has('pt_pin'))
+      || (jd.has('thor') && (jd.has('pin') || jd.has('unick')))
+    const taobaoLoggedIn = taobao.has('unb')
+      && (taobao.has('tracknick') || taobao.has('cookie17') || taobao.has('login'))
+    return {
+      jd: {
+        logged_in: jdLoggedIn,
+        display_name: readableName(jd.get('pt_pin') || jd.get('pin') || jd.get('unick'))
+      },
+      taobao: {
+        logged_in: taobaoLoggedIn,
+        display_name: readableName(taobao.get('tracknick') || taobao.get('_nk_') || taobao.get('unb'))
+      }
+    }
+  } catch {
+    return {}
+  }
+}
+
+function legacyLoginCapability(loginStatus) {
+  const encode = (platform) => {
+    const loggedIn = loginStatus?.[platform]?.logged_in
+    return typeof loggedIn === 'boolean' ? (loggedIn ? '1' : '0') : '?'
+  }
+  return `auth:${encode('jd')}${encode('taobao')}`
+}
+
+async function claim() {
+  if (!port || busy || awaiting || readingStatus) return
+  readingStatus = true
+  try {
+    const loginStatus = await readLoginStatus()
+    send({
+      action: 'claim', browser: BROWSER,
+      // Older installed native hosts do not forward login_status yet.  Keep
+      // one compact, cookie-free compatibility marker in capabilities so a
+      // development backend can still receive both login booleans.
+      capabilities: [...CAPABILITIES, legacyLoginCapability(loginStatus)],
+      protocol_version: 2, login_status: loginStatus
+    })
+  } finally {
+    readingStatus = false
   }
 }
 
@@ -53,9 +115,10 @@ function connect() {
     })
     if (claimTimer) clearInterval(claimTimer)
     claimTimer = setInterval(() => {
-      if (port && !busy && !awaiting) send({ action: 'claim', browser: BROWSER, capabilities: CAPABILITIES, protocol_version: 2 })
+      if (!port) connect()
+      else void claim()
     }, 5000)
-    send({ action: 'claim', browser: BROWSER, capabilities: CAPABILITIES, protocol_version: 2 })
+    void claim()
   } catch (error) {
     setStatus(`无法启动本机通信：${String(error)}`)
   }
@@ -70,7 +133,7 @@ async function waitForComplete(tabId) {
   throw new Error('商品页加载超时')
 }
 
-async function openIsolatedJobWindow(job) {
+async function openJobSurface(job) {
   const marker = job.bootstrap_token
     ? `capture-${job.bootstrap_token}.html` : null
   if (marker) {
@@ -82,12 +145,42 @@ async function openIsolatedJobWindow(job) {
       const bootstrap = tabs.find((tab) => Number.isInteger(tab.id)
         && Number.isInteger(tab.windowId) && (tab.url || '').includes(marker))
       if (bootstrap) {
-        await browserApi.tabs.update(bootstrap.id, { url: job.url, active: true })
-        return { tabId: bootstrap.id, windowId: bootstrap.windowId }
+        const windowTabs = await browserApi.tabs.query({ windowId: bootstrap.windowId })
+        const closeWindow = windowTabs.filter((tab) => Number.isInteger(tab.id)).length <= 1
+        await browserApi.tabs.update(bootstrap.id, {
+          url: job.url,
+          active: closeWindow
+        })
+        return {
+          tabId: bootstrap.id,
+          windowId: bootstrap.windowId,
+          closeWindow
+        }
       }
       await new Promise((resolve) => setTimeout(resolve, 250))
     }
     throw new Error('未找到软件启动的独立采价窗口；已取消本轮，避免打开重复窗口')
+  }
+
+  let windows = []
+  try {
+    windows = await browserApi.windows.getAll({ populate: false, windowTypes: ['normal'] })
+  } catch {
+    windows = (await browserApi.windows.getAll({ populate: false }))
+      .filter((item) => !item.type || item.type === 'normal')
+  }
+  const existing = windows.find((item) => Number.isInteger(item.id)
+    && item.focused && item.state !== 'minimized')
+    || windows.find((item) => Number.isInteger(item.id) && item.state !== 'minimized')
+    || windows.find((item) => Number.isInteger(item.id))
+  if (existing) {
+    const tab = await browserApi.tabs.create({
+      windowId: existing.id,
+      url: job.url,
+      active: false
+    })
+    if (!Number.isInteger(tab?.id)) throw new Error('无法在现有浏览器窗口打开采价页面')
+    return { tabId: tab.id, windowId: existing.id, closeWindow: false }
   }
 
   const created = await browserApi.windows.create({
@@ -103,7 +196,38 @@ async function openIsolatedJobWindow(job) {
     try { await browserApi.windows.remove(created.id) } catch { /* window may close */ }
     throw new Error('独立采价窗口没有可用标签')
   }
-  return { tabId: tab.id, windowId: created.id }
+  return { tabId: tab.id, windowId: created.id, closeWindow: true }
+}
+
+async function closeJobSurface(surface) {
+  if (!surface) return true
+  const close = surface.closeWindow
+    ? () => browserApi.windows.remove(surface.windowId)
+    : () => browserApi.tabs.remove(surface.tabId)
+  const stillExists = async () => {
+    try {
+      if (surface.closeWindow) await browserApi.windows.get(surface.windowId)
+      else await browserApi.tabs.get(surface.tabId)
+      return true
+    } catch {
+      return false
+    }
+  }
+  try {
+    await close()
+    return true
+  } catch {
+    if (!(await stillExists())) return true
+    // A navigation or window-state transition can briefly race with removal.
+    // Retry once before reporting a cleanup failure to PriceMonitor.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    try {
+      await close()
+      return true
+    } catch {
+      return !(await stillExists())
+    }
+  }
 }
 
 function taobaoItemKey(url) {
@@ -280,31 +404,36 @@ function unusableObservation(job, observation) {
 }
 
 async function runJob(job) {
-  let windowId = null
+  let surface = null
   let observation
+  let statusMessage = ''
   try {
     if (!validJob(job)) throw new Error('无效的平台页面地址')
-    setStatus('正在独立后台窗口读取商品')
-    const isolated = await openIsolatedJobWindow(job)
-    windowId = isolated.windowId
-    observation = await captureJobTab(job, isolated.tabId, false)
+    setStatus('正在浏览器采价页面读取商品')
+    surface = await openJobSurface(job)
+    observation = await captureJobTab(job, surface.tabId, false)
     if (unusableObservation(job, observation)) {
       // Some shops defer rendering while a window is minimized. Restore the
-      // isolated window behind the user's active window and try the same page.
-      try {
-        await browserApi.windows.update(windowId, { state: 'normal', focused: false })
-        observation = await captureJobTab(job, isolated.tabId, false)
-      } catch { /* return the first observation and let the parser explain it */ }
+      // temporary window behind the user's active window and try the same page.
+      if (surface.closeWindow) {
+        try {
+          await browserApi.windows.update(surface.windowId, { state: 'normal', focused: false })
+          observation = await captureJobTab(job, surface.tabId, false)
+        } catch { /* return the first observation and let the parser explain it */ }
+      }
     }
-    setStatus(`已读取 ${observation.url}`)
+    statusMessage = `已读取 ${observation.url}`
   } catch (error) {
     observation = { error: String(error).slice(0, 250) }
-    setStatus(`商品读取失败：${observation.error}`)
+    statusMessage = `商品读取失败：${observation.error}`
   } finally {
-    if (windowId !== null) {
-      try { await browserApi.windows.remove(windowId) } catch { /* window was closed already */ }
+    const closed = await closeJobSurface(surface)
+    if (!closed) {
+      observation = { error: '采价页面自动关闭失败，请手动关闭后重试' }
+      statusMessage = `商品读取失败：${observation.error}`
     }
   }
+  setStatus(statusMessage)
   awaiting = false
   send({ action: 'result', browser: BROWSER, id: job.id, observation })
 }

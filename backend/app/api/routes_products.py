@@ -1,8 +1,7 @@
-import time
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -17,7 +16,6 @@ from app.core.schemas import (
     ProductMonitoringPatch,
     ProductSummary,
 )
-from app.services.accounts import ensure_platform_account
 from app.services.catalog import (
     add_listing_to_product,
     create_product_with_listing,
@@ -28,15 +26,10 @@ from app.services.catalog import (
     product_detail,
     product_summary,
 )
-from app.services.checkout import start_checkout_calibration
 from app.services.monitor import poll_product
 
 router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
-
-_MANUAL_REFRESH_COOLDOWN_SECONDS = 120
-_last_manual_refresh: dict[int, float] = {}
-
 
 @router.get("/products", response_model=list[ProductSummary])
 def get_products(db: DbSession) -> list[ProductSummary]:
@@ -147,49 +140,8 @@ def refresh_product(
     if not any(listing.status == "active" for listing in product.listings):
         raise HTTPException(status_code=409, detail="没有可监测的链接，请先恢复商品链接")
 
-    now = time.monotonic()
-    last = _last_manual_refresh.get(product_id, 0.0)
-    if now - last < _MANUAL_REFRESH_COOLDOWN_SECONDS:
-        raise HTTPException(
-            status_code=429,
-            detail="抓取太频繁，请稍后再试（建议等待自动轮询）",
-        )
-    _last_manual_refresh[product_id] = now
-
     background_tasks.add_task(poll_product, product_id)
     return {"queued": True}
-
-
-@router.post("/products/{product_id}/checkout-calibrate")
-def calibrate_product(
-    product_id: int,
-    request: Request,
-    db: DbSession,
-) -> dict[str, object]:
-    product = db.get(Product, product_id)
-    if product is None:
-        raise HTTPException(status_code=404, detail="商品不存在")
-
-    started = []
-    for listing in product.listings:
-        if listing.status != "active":
-            continue
-        account = ensure_platform_account(
-            db, request.app.state.settings, listing.platform
-        )
-        if account.status != "logged_in":
-            continue
-        if start_checkout_calibration(listing.id):
-            started.append(listing.id)
-    return {
-        "started": len(started),
-        "listing_ids": started,
-        "message": (
-            "已打开结算预览窗口；如未自动进入确认页，请手动点击“立即购买”。不会提交订单。"
-            if started
-            else "没有可校准的链接，或校准正在进行/冷却中"
-        ),
-    }
 
 
 @router.delete("/products/{product_id}", status_code=204)

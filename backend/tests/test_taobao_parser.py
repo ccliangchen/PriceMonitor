@@ -86,6 +86,37 @@ def test_subsidy_after_price_label():
     }]
 
 
+def test_chrome_tmall_claimable_subsidy_keeps_unique_baseline_price_high_confidence():
+    parsed = parse_product_page(
+        url=(
+            "https://detail.tmall.com/item.htm?id=1069503274958"
+            "&skuId=6120113357752"
+        ),
+        title="iQOO TWS 5e 真无线蓝牙耳机",
+        body_text=(
+            "iQOO手机官方旗舰店\n领取政府补贴4%\n立即领取\n"
+            "优惠前\n￥149\n直接下单享优惠\n电光白"
+        ),
+        price_texts=["￥149"],
+        shop_texts=["iQOO手机官方旗舰店"],
+    )
+
+    assert parsed.status == "ok"
+    assert parsed.confidence == "high"
+    assert parsed.page_price_cents == 14900
+    assert parsed.estimated_price_cents == 14900
+    assert parsed.coupon_discount_cents == 0
+    assert parsed.coupon_breakdown == [{
+        "type": "政府补贴",
+        "raw": "政府补贴4%",
+        "percent": 4.0,
+        "threshold_cents": None,
+        "amount_cents": None,
+        "applied": False,
+        "requires_claim": True,
+    }]
+
+
 def test_degraded_page_is_not_used():
     parsed = parse_product_page(
         url="https://detail.tmall.com/item.htm?id=1063055019530",

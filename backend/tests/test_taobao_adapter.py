@@ -184,6 +184,68 @@ def test_regular_tmall_item_without_selected_sku_records_clear_page_price():
     assert quote.effective_price_cents == 12900
 
 
+def test_chrome_tmall_layout_without_sku2info_uses_exact_url_sku_price():
+    listing = Listing(
+        id=22,
+        platform="taobao",
+        platform_item_id="1069503274958",
+        platform_sku_id="6120113357752",
+        shop_name="iQOO手机官方旗舰店",
+        shop_type="official_flagship",
+    )
+    quote = TaobaoAdapter(None).quote_from_observation(
+        listing,
+        (
+            "https://detail.tmall.com/item.htm?id=1069503274958"
+            "&skuId=6120113357752"
+        ),
+        "iQOO TWS 5e 真无线蓝牙耳机",
+        (
+            "iQOO TWS 5e 真无线蓝牙耳机 iQOO手机官方旗舰店 "
+            "领取政府补贴4% 立即领取 优惠前 ￥149 直接下单享优惠 电光白"
+        ),
+        ["￥149"],
+        ["iQOO手机官方旗舰店"],
+        [],
+        "",
+    )
+
+    assert quote.status == "ok"
+    assert quote.confidence == "high"
+    assert quote.page_price_cents == 14900
+    assert quote.effective_price_cents == 14900
+
+
+def test_tmall_layout_without_sku2info_downgrades_changed_url_sku():
+    listing = Listing(
+        id=23,
+        platform="taobao",
+        platform_item_id="1069503274958",
+        platform_sku_id="6120113357752",
+        shop_name="iQOO手机官方旗舰店",
+        shop_type="official_flagship",
+    )
+    quote = TaobaoAdapter(None).quote_from_observation(
+        listing,
+        (
+            "https://detail.tmall.com/item.htm?id=1069503274958"
+            "&skuId=9999999999999"
+        ),
+        "iQOO TWS 5e 真无线蓝牙耳机",
+        (
+            "iQOO TWS 5e 真无线蓝牙耳机 iQOO手机官方旗舰店 "
+            "领取政府补贴4% 立即领取 优惠前 ￥149 直接下单享优惠 电光白"
+        ),
+        ["￥149"],
+        ["iQOO手机官方旗舰店"],
+        [],
+        "",
+    )
+
+    assert quote.status == "ok"
+    assert quote.confidence == "low"
+
+
 def test_selected_cheap_tmall_sku_uses_price_money_in_fen():
     listing = Listing(
         id=5, platform="taobao", platform_item_id="547652840450",

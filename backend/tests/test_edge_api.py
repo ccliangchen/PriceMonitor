@@ -44,6 +44,43 @@ def test_single_extension_claim_reports_both_platform_capabilities(client):
         edge_bridge.last_seen.clear()
 
 
+def test_claim_updates_login_state_without_cookie_values(client):
+    edge_bridge.last_seen.clear()
+    edge_bridge.login_states.clear()
+    try:
+        response = client.post("/api/v1/edge/claim", json={
+            "browser": "edge", "capabilities": ["jd", "taobao"],
+            "protocol_version": 2,
+            "login_status": {
+                "jd": {"logged_in": True, "display_name": "jd-user"},
+                "taobao": {"logged_in": False},
+            },
+        })
+        assert response.status_code == 200
+        assert edge_bridge.login_status("jd").display_name == "jd-user"
+        assert edge_bridge.login_status("taobao").logged_in is False
+    finally:
+        edge_bridge.last_seen.clear()
+        edge_bridge.login_states.clear()
+
+
+def test_claim_accepts_login_state_through_legacy_native_host(client):
+    edge_bridge.last_seen.clear()
+    edge_bridge.login_states.clear()
+    try:
+        response = client.post("/api/v1/edge/claim", json={
+            "browser": "edge",
+            "capabilities": ["jd", "taobao", "auth:10"],
+            "protocol_version": 2,
+        })
+        assert response.status_code == 200
+        assert edge_bridge.login_status("jd").logged_in is True
+        assert edge_bridge.login_status("taobao").logged_in is False
+    finally:
+        edge_bridge.last_seen.clear()
+        edge_bridge.login_states.clear()
+
+
 def test_switch_browser_changes_which_extension_is_connected(client):
     edge_bridge.last_seen.clear()
     try:
@@ -69,7 +106,7 @@ def test_switch_browser_changes_which_extension_is_connected(client):
 
         assert client.patch(
             "/api/v1/settings", json={"capture_browser": "firefox"}
-        ).status_code == 200
-        assert client.get("/api/v1/edge/status").json()["connected"] is False
+        ).status_code == 422
+        assert client.get("/api/v1/edge/status").json()["selected_browser"] == "chrome"
     finally:
         edge_bridge.last_seen.clear()

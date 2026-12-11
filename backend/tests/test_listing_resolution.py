@@ -1,9 +1,7 @@
 import pytest
 
 from app.adapters.base import ListingInfo
-from app.core.db import session_scope
-from app.core.exceptions import LoginRequired, ParseError
-from app.core.models import Account
+from app.core.exceptions import ParseError
 from app.services.listing_resolution import resolve_with_browser_extension
 
 
@@ -31,20 +29,7 @@ def test_jd_link_uses_selected_browser_not_app_profile(client, monkeypatch):
     assert response.json()["platform_item_id"] == "123"
 
 
-def test_taobao_link_falls_back_to_selected_browser_after_app_login_failure(
-    client, monkeypatch,
-):
-    client.get("/api/v1/accounts")
-    with session_scope() as db:
-        account = db.query(Account).filter(Account.platform == "taobao").one()
-        account.status = "logged_in"
-        db.commit()
-
-    class FailingAdapter:
-        async def resolve_listing(self, url, account):
-            raise LoginRequired("应用浏览器登录态失效")
-
-    monkeypatch.setattr("app.api.routes_listings.get_adapter", lambda _: FailingAdapter())
+def test_taobao_link_uses_selected_browser_extension(client, monkeypatch):
     async def extension(platform, url):
         assert platform == "taobao"
         return _info("taobao")

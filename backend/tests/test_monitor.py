@@ -5,9 +5,8 @@ from sqlalchemy import select
 
 from app.adapters.base import PriceQuote
 from app.core.db import session_scope
-from app.core.exceptions import CaptchaRequired, LoginRequired, ParseError, RateLimited
+from app.core.exceptions import ParseError, RateLimited
 from app.core.models import (
-    Account,
     JobRun,
     Listing,
     Notification,
@@ -20,15 +19,15 @@ from app.services.monitor import (
     _hold_unconfirmed_jd_drop,
     _maybe_pause_after_failures,
     _poll_product,
+    poll_product,
 )
 
 
 @pytest.fixture(autouse=True)
 def fake_edge_bridge(monkeypatch):
     async def fetch(listing):
-        from app.services import monitor
-
-        return await monitor.get_adapter("jd").fetch_page_price(listing, None)
+        adapter = FakeTaobaoAdapter() if listing.platform == "taobao" else FakeAdapter()
+        return await adapter.fetch_page_price(listing, None)
 
     monkeypatch.setattr("app.services.monitor.edge_bridge.fetch", fetch)
 
@@ -65,14 +64,14 @@ class FakeTaobaoAdapter(FakeAdapter):
         )
 
 
-async def test_taobao_degraded_extension_does_not_replace_valid_direct_quote(monkeypatch):
-    class DirectAdapter:
-        async def fetch_page_price(self, listing, account):
-            return PriceQuote(
-                "taobao", listing.id, "page", 269900,
-                confidence="low", status="ok", page_price_cents=269900,
-            )
+def use_adapter_as_extension(monkeypatch, adapter_factory):
+    async def fetch(listing):
+        return await adapter_factory(listing.platform).fetch_page_price(listing, None)
 
+    monkeypatch.setattr("app.services.monitor.edge_bridge.fetch", fetch)
+
+
+async def test_taobao_uses_extension_quote_exclusively(monkeypatch):
     async def degraded_extension(listing):
         return PriceQuote(
             "taobao", listing.id, "page", 0,
@@ -83,13 +82,10 @@ async def test_taobao_degraded_extension_does_not_replace_valid_direct_quote(mon
     monkeypatch.setattr("app.services.monitor.edge_bridge.fetch", degraded_extension)
     quote = await _fetch_listing_quote(
         Listing(id=5, platform="taobao"),
-        Account(platform="taobao", status="logged_in"),
-        DirectAdapter(),
     )
-    assert quote.status == "ok"
-    assert quote.effective_price_cents == 269900
-    assert quote.confidence == "low"
-    assert "未更新价格" in quote.error
+    assert quote.status == "parse_error"
+    assert quote.effective_price_cents == 0
+    assert "访问异常/降级" in quote.error
 
 
 async def test_taobao_degraded_page_does_not_auto_pause():
@@ -98,11 +94,7 @@ async def test_taobao_degraded_page_does_not_auto_pause():
     assert listing.status == "active"
 
 
-async def test_taobao_reports_both_failed_capture_paths(monkeypatch):
-    class BlockedAdapter:
-        async def fetch_page_price(self, listing, account):
-            raise LoginRequired("安全验证")
-
+async def test_taobao_reports_extension_failure(monkeypatch):
     async def degraded_extension(listing):
         return PriceQuote(
             "taobao", listing.id, "page", 0, status="parse_error",
@@ -113,11 +105,8 @@ async def test_taobao_reports_both_failed_capture_paths(monkeypatch):
     monkeypatch.setattr("app.services.monitor.edge_bridge.fetch", degraded_extension)
     quote = await _fetch_listing_quote(
         Listing(id=5, platform="taobao"),
-        Account(platform="taobao", status="logged_in"),
-        BlockedAdapter(),
     )
     assert quote.status == "parse_error"
-    assert "安全验证" in quote.error
     assert "访问异常/降级" in quote.error
 
 
@@ -216,16 +205,8 @@ async def test_poll_product_uses_lowest_across_platforms(client, monkeypatch):
     bound = client.post(f"/api/v1/products/{product_id}/listings", json=listing)
     assert bound.status_code == 200
 
-    with session_scope() as db:
-        for account in db.scalars(select(Account)).all():
-            account.status = "logged_in"
-        db.commit()
-
     adapters = {"jd": FakeAdapter(), "taobao": FakeTaobaoAdapter()}
-    monkeypatch.setattr(
-        "app.services.monitor.get_adapter",
-        lambda platform: adapters[platform],
-    )
+    use_adapter_as_extension(monkeypatch, lambda platform: adapters[platform])
     monkeypatch.setattr(
         "app.services.monitor.random.uniform",
         lambda lower, upper: 0,
@@ -274,20 +255,9 @@ class RateLimitedAdapter:
 
 
 async def test_three_consecutive_failures_pause_listing(client, monkeypatch):
-    client.get("/api/v1/accounts")
     product_id = _create_product(client)
-    with session_scope() as db:
-        account = db.scalars(
-            select(Account).where(Account.platform == "jd")
-        ).first()
-        assert account is not None
-        account.status = "logged_in"
-        db.commit()
 
-    monkeypatch.setattr(
-        "app.services.monitor.get_adapter",
-        lambda platform: FailingAdapter(),
-    )
+    use_adapter_as_extension(monkeypatch, lambda _platform: FailingAdapter())
 
     for _ in range(3):
         await _poll_product(product_id)
@@ -302,18 +272,9 @@ async def test_three_consecutive_failures_pause_listing(client, monkeypatch):
 
 
 async def test_pc_rate_limit_keeps_listing_scheduled(client, monkeypatch):
-    client.get("/api/v1/accounts")
     product_id = _create_product(client)
-    with session_scope() as db:
-        account = db.scalars(select(Account).where(Account.platform == "jd")).first()
-        assert account is not None
-        account.status = "logged_in"
-        db.commit()
 
-    monkeypatch.setattr(
-        "app.services.monitor.get_adapter",
-        lambda platform: RateLimitedAdapter(),
-    )
+    use_adapter_as_extension(monkeypatch, lambda _platform: RateLimitedAdapter())
 
     for _ in range(3):
         await _poll_product(product_id)
@@ -331,20 +292,9 @@ async def test_pc_rate_limit_keeps_listing_scheduled(client, monkeypatch):
 
 
 async def test_low_confidence_quote_is_not_used_for_product_snapshot(client, monkeypatch):
-    client.get("/api/v1/accounts")
     product_id = _create_product(client)
-    with session_scope() as db:
-        account = db.scalars(
-            select(Account).where(Account.platform == "jd")
-        ).first()
-        assert account is not None
-        account.status = "logged_in"
-        db.commit()
 
-    monkeypatch.setattr(
-        "app.services.monitor.get_adapter",
-        lambda platform: LowConfidenceAdapter(),
-    )
+    use_adapter_as_extension(monkeypatch, lambda _platform: LowConfidenceAdapter())
 
     await _poll_product(product_id)
 
@@ -358,20 +308,9 @@ async def test_low_confidence_quote_is_not_used_for_product_snapshot(client, mon
 
 
 async def test_poll_product_records_product_snapshot(client, monkeypatch):
-    client.get("/api/v1/accounts")
     product_id = _create_product(client)
-    with session_scope() as db:
-        account = db.scalars(
-            select(Account).where(Account.platform == "jd")
-        ).first()
-        assert account is not None
-        account.status = "logged_in"
-        db.commit()
 
-    monkeypatch.setattr(
-        "app.services.monitor.get_adapter",
-        lambda platform: FakeAdapter(),
-    )
+    use_adapter_as_extension(monkeypatch, lambda _platform: FakeAdapter())
 
     await _poll_product(product_id)
 
@@ -387,14 +326,48 @@ async def test_poll_product_records_product_snapshot(client, monkeypatch):
     assert listing.status == "active"
 
 
-async def test_paused_product_does_not_poll_until_reenabled(client, monkeypatch):
-    client.get("/api/v1/accounts")
+async def test_manual_poll_bypasses_automatic_platform_interval(client, monkeypatch):
     product_id = _create_product(client)
-    with session_scope() as db:
-        account = db.scalars(select(Account).where(Account.platform == "jd")).one()
-        account.status = "logged_in"
-        db.commit()
-    monkeypatch.setattr("app.services.monitor.get_adapter", lambda _: FakeAdapter())
+    second = {
+        "platform": "jd",
+        "url": "https://item.jd.com/200.html",
+        "title": "iQOO Neo11 另一店铺",
+        "shop_name": "另一京东店铺",
+        "shop_type": "other",
+        "platform_item_id": "200",
+        "platform_sku_id": None,
+        "shop_evidence": {},
+        "detected_specs": {},
+    }
+    assert client.post(
+        f"/api/v1/products/{product_id}/listings", json=second
+    ).status_code == 200
+    calls = []
+
+    async def fetch(listing, *, enforce_interval=True):
+        calls.append(enforce_interval)
+        return PriceQuote(
+            platform=listing.platform,
+            listing_id=listing.id,
+            source="page",
+            effective_price_cents=359900,
+            confidence="high",
+        )
+
+    monkeypatch.setattr("app.services.monitor.edge_bridge.fetch", fetch)
+
+    async def unexpected_sleep(_seconds):
+        raise AssertionError("manual refresh must not wait between listings")
+
+    monkeypatch.setattr("app.services.monitor.asyncio.sleep", unexpected_sleep)
+    await poll_product(product_id)
+
+    assert calls == [False, False]
+
+
+async def test_paused_product_does_not_poll_until_reenabled(client, monkeypatch):
+    product_id = _create_product(client)
+    use_adapter_as_extension(monkeypatch, lambda _platform: FakeAdapter())
 
     client.patch(f"/api/v1/products/{product_id}/monitoring", json={"enabled": False})
     await _poll_product(product_id)
@@ -409,8 +382,7 @@ async def test_paused_product_does_not_poll_until_reenabled(client, monkeypatch)
         assert len(db.scalars(select(ProductPriceSnapshot)).all()) == 1
 
 
-async def test_taobao_captcha_uses_edge_in_same_poll_then_retries_direct(client, monkeypatch):
-    client.get("/api/v1/accounts")
+async def test_taobao_uses_extension_on_every_poll(client, monkeypatch):
     response = client.post(
         "/api/v1/products",
         json={
@@ -435,17 +407,7 @@ async def test_taobao_captcha_uses_edge_in_same_poll_then_retries_direct(client,
     )
     assert response.status_code == 200
     product_id = response.json()["id"]
-    with session_scope() as db:
-        account = db.scalars(select(Account).where(Account.platform == "taobao")).one()
-        account.status = "logged_in"
-        db.commit()
-
     calls = {"primary": 0, "edge": 0}
-
-    class CaptchaTaobaoAdapter:
-        async def fetch_page_price(self, listing, account):
-            calls["primary"] += 1
-            raise CaptchaRequired("淘宝触发验证")
 
     async def edge_fetch(listing):
         calls["edge"] += 1
@@ -459,12 +421,11 @@ async def test_taobao_captcha_uses_edge_in_same_poll_then_retries_direct(client,
             estimated_price_cents=319410,
         )
 
-    monkeypatch.setattr("app.services.monitor.get_adapter", lambda _: CaptchaTaobaoAdapter())
     monkeypatch.setattr("app.services.monitor.edge_bridge.fetch", edge_fetch)
     monkeypatch.setattr("app.services.monitor.edge_bridge.connected", lambda _: True)
 
     await _poll_product(product_id)
-    assert calls == {"primary": 1, "edge": 1}
+    assert calls == {"primary": 0, "edge": 1}
     with session_scope() as db:
         listing = db.scalars(select(Listing)).one()
         assert listing.status == "active"
@@ -473,14 +434,13 @@ async def test_taobao_captcha_uses_edge_in_same_poll_then_retries_direct(client,
         assert snapshot.lowest_price_cents == 319410
 
     await _poll_product(product_id)
-    assert calls == {"primary": 2, "edge": 2}
+    assert calls == {"primary": 0, "edge": 2}
     with session_scope() as db:
         listing = db.scalars(select(Listing)).one()
         assert listing.capture_mode == "primary"
 
 
-async def test_taobao_direct_success_does_not_open_edge(client, monkeypatch):
-    client.get("/api/v1/accounts")
+async def test_taobao_does_not_use_direct_adapter(client, monkeypatch):
     product_id = _create_product(client)
     listing = {
         "platform": "taobao",
@@ -495,30 +455,22 @@ async def test_taobao_direct_success_does_not_open_edge(client, monkeypatch):
     }
     assert client.post(f"/api/v1/products/{product_id}/listings", json=listing).status_code == 200
     with session_scope() as db:
-        db.scalars(select(Account).where(Account.platform == "taobao")).one().status = "logged_in"
         db.scalars(select(Listing).where(Listing.platform == "jd")).one().status = "paused"
         db.commit()
 
     calls = {"primary": 0, "edge": 0}
 
-    class DirectTaobaoAdapter:
-        async def fetch_page_price(self, item, account):
-            calls["primary"] += 1
-            return PriceQuote("taobao", item.id, "page", 319410, confidence="high")
-
     async def edge_fetch(item):
         calls["edge"] += 1
-        raise AssertionError("Edge should not run after a successful direct capture")
+        return PriceQuote("taobao", item.id, "page", 319410, confidence="high")
 
-    monkeypatch.setattr("app.services.monitor.get_adapter", lambda _: DirectTaobaoAdapter())
     monkeypatch.setattr("app.services.monitor.edge_bridge.fetch", edge_fetch)
     monkeypatch.setattr("app.services.monitor.random.uniform", lambda lower, upper: 0)
     await _poll_product(product_id)
-    assert calls == {"primary": 1, "edge": 0}
+    assert calls == {"primary": 0, "edge": 1}
 
 
-async def test_taobao_failed_quote_uses_edge_in_same_poll(client, monkeypatch):
-    client.get("/api/v1/accounts")
+async def test_taobao_extension_quote_is_used_in_same_poll(client, monkeypatch):
     product_id = client.post("/api/v1/products", json={
         "name": "iQOO Neo11 12GB+256GB", "brand": "iQOO", "model": "Neo11",
         "variant": "", "ram_gb": 12, "storage_gb": 256,
@@ -534,25 +486,15 @@ async def test_taobao_failed_quote_uses_edge_in_same_poll(client, monkeypatch):
             "detected_specs": {"ram_gb": "12", "storage_gb": "256"},
         },
     }).json()["id"]
-    with session_scope() as db:
-        db.scalars(select(Account).where(Account.platform == "taobao")).one().status = "logged_in"
-        db.commit()
-
     calls = {"primary": 0, "edge": 0}
-
-    class DegradedTaobaoAdapter:
-        async def fetch_page_price(self, item, account):
-            calls["primary"] += 1
-            return PriceQuote("taobao", item.id, "page", 0, status="parse_error", error="页面结构变化")
 
     async def edge_fetch(item):
         calls["edge"] += 1
         return PriceQuote("taobao", item.id, "page", 319410, confidence="high")
 
-    monkeypatch.setattr("app.services.monitor.get_adapter", lambda _: DegradedTaobaoAdapter())
     monkeypatch.setattr("app.services.monitor.edge_bridge.fetch", edge_fetch)
     monkeypatch.setattr("app.services.monitor.edge_bridge.connected", lambda _: True)
     await _poll_product(product_id)
-    assert calls == {"primary": 1, "edge": 1}
+    assert calls == {"primary": 0, "edge": 1}
     with session_scope() as db:
         assert db.scalars(select(ProductPriceSnapshot)).one().lowest_price_cents == 319410

@@ -21,7 +21,11 @@ def test_sqlite_datetime_is_utc_aware(tmp_path):
 
         assert account.last_login_at is not None
         assert account.last_login_at.tzinfo is not None
-        response = AccountResponse.model_validate(account)
+        response = AccountResponse(
+            id=account.id, platform="jd", browser="edge",
+            display_name=account.display_name, status="logged_in",
+            last_login_at=account.last_login_at, checked_at=account.last_login_at,
+        )
         serialized = response.model_dump(mode="json")["last_login_at"]
         assert serialized.endswith("Z") or "+00:00" in serialized
 
